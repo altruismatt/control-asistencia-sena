@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Calendar, Eye, Loader2, Search, UserCheck, X } from 'lucide-react';
 import { consultarAsistenciaAprendiz } from '../services/attendanceService.js';
 import {
@@ -30,8 +30,13 @@ const STATUS_BADGE = {
   },
 };
 
-export default function AprendizPortalView({ isSupabaseReady, notify }) {
-  const [documento, setDocumento] = useState('');
+export default function AprendizPortalView({
+  isSupabaseReady,
+  initialDocumento = '',
+  userEmail = '',
+  notify,
+}) {
+  const [documento, setDocumento] = useState(() => String(initialDocumento ?? '').replace(/\D/g, ''));
   const [fecha, setFecha] = useState(() => getTodayLocalISO());
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
@@ -39,41 +44,57 @@ export default function AprendizPortalView({ isSupabaseReady, notify }) {
 
   const todayISO = getTodayLocalISO();
 
+  const runLookup = useCallback(
+    async (docToSearch, dateToSearch) => {
+      if (!isSupabaseReady) {
+        notify({
+          type: 'warning',
+          title: 'Base de datos no conectada',
+          message: 'El administrador debe configurar primero la conexión con Supabase.',
+        });
+        return;
+      }
+
+      const cleanDoc = String(docToSearch ?? '').replace(/\D/g, '');
+      if (cleanDoc.length < 6 || cleanDoc.length > 12) {
+        notify({
+          type: 'warning',
+          title: 'Documento inválido',
+          message: 'Ingresa un número de documento válido de 6 a 12 dígitos.',
+        });
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const data = await consultarAsistenciaAprendiz(cleanDoc, dateToSearch);
+        setResult(data);
+        setLastSearchedDoc(cleanDoc);
+      } catch (err) {
+        notify({
+          type: 'error',
+          title: 'No se pudo consultar',
+          message: err.message,
+        });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [isSupabaseReady, notify]
+  );
+
+  useEffect(() => {
+    const cleanInit = String(initialDocumento ?? '').replace(/\D/g, '');
+    if (!isSupabaseReady || cleanInit.length < 6) return undefined;
+    const timer = setTimeout(() => {
+      runLookup(cleanInit, fecha);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [initialDocumento, isSupabaseReady, fecha, runLookup]);
+
   const handleConsultar = async (e) => {
     e.preventDefault();
-    if (!isSupabaseReady) {
-      notify({
-        type: 'warning',
-        title: 'Base de datos no conectada',
-        message: 'El administrador debe configurar primero la conexión con Supabase.',
-      });
-      return;
-    }
-
-    const cleanDoc = documento.replace(/\D/g, '');
-    if (cleanDoc.length < 6 || cleanDoc.length > 12) {
-      notify({
-        type: 'warning',
-        title: 'Documento inválido',
-        message: 'Ingresa un número de documento válido de 6 a 12 dígitos.',
-      });
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const data = await consultarAsistenciaAprendiz(cleanDoc, fecha);
-      setResult(data);
-      setLastSearchedDoc(cleanDoc);
-    } catch (err) {
-      notify({
-        type: 'error',
-        title: 'No se pudo consultar',
-        message: err.message,
-      });
-    } finally {
-      setLoading(false);
-    }
+    await runLookup(documento, fecha);
   };
 
   const statusMeta = result?.encontrado
@@ -90,7 +111,9 @@ export default function AprendizPortalView({ isSupabaseReady, notify }) {
               Consulta de Asistencia del Aprendiz
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
-              Consulta tu información básica y el estado de asistencia con tu documento.
+              {userEmail
+                ? `Sesión activa (${userEmail}) · Consulta tu estado sin permisos de edición.`
+                : 'Consulta tu información básica y el estado de asistencia con tu documento.'}
             </p>
           </div>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600">

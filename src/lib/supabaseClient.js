@@ -184,19 +184,12 @@ export async function testSupabaseConnection(overrideUrl, overrideKey) {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const tables = ['centros_formacion', 'aprendices', 'asistencias', 'administradores'];
+  const tables = ['centros_formacion', 'aprendices', 'asistencias', 'perfiles_usuarios'];
   const status = {};
 
   for (const table of tables) {
-    const { error } = await client.from(table).select('id').limit(1);
-    // Para administradores la PK es email (no id), así que si falla por columna id no cuenta como tabla faltante
-    if (error && table === 'administradores' && error.code === '42703') {
-      const { error: emailErr } = await client.from(table).select('email').limit(1);
-      status[table] = emailErr
-        ? { ok: false, message: emailErr.message || emailErr.code }
-        : { ok: true };
-      continue;
-    }
+    const column = table === 'perfiles_usuarios' ? 'email' : 'id';
+    const { error } = await client.from(table).select(column).limit(1);
     if (error) {
       status[table] = { ok: false, message: error.message || error.code || 'Error desconocido' };
     } else {

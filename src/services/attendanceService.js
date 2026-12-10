@@ -398,12 +398,12 @@ export async function deleteAsistencia(aprendizId, fecha) {
 }
 
 /**
- * Consulta la sesión actual y verifica si el usuario pertenece a public.administradores.
+ * Obtiene el perfil y rol ('superadmin', 'administrador' o 'aprendiz') de la sesión actual.
  */
-export async function getAdminSessionStatus() {
+export async function getCurrentUserSession() {
   const supabase = getSupabaseClient();
   if (!supabase) {
-    return { isAuthenticated: false, isAdmin: false, email: '' };
+    return { isAuthenticated: false, email: '', rol: '', nombre: '', documento: '' };
   }
 
   const {
@@ -412,35 +412,42 @@ export async function getAdminSessionStatus() {
   } = await supabase.auth.getSession();
 
   if (sessionError || !session?.user) {
-    return { isAuthenticated: false, isAdmin: false, email: '' };
+    return { isAuthenticated: false, email: '', rol: '', nombre: '', documento: '' };
   }
 
-  const email = session.user.email || '';
-  const { data, error } = await supabase
-    .from('administradores')
-    .select('email')
-    .maybeSingle();
+  const metadata = session.user.user_metadata || {};
+  const { data: profile, error: rpcError } = await supabase.rpc('registrar_perfil_usuario', {
+    p_nombre: metadata.nombre || null,
+    p_documento: metadata.documento || null,
+  });
 
-  if (error) {
-    throw mapSupabaseError(error, 'No se pudo verificar el permiso de administrador.');
+  if (rpcError) {
+    if (rpcError.code === 'PGRST202' || rpcError.code === '42883' || rpcError.code === '42P01') {
+      throw new Error(
+        'Falta ejecutar el Script SQL de Migración actualizado en Supabase para habilitar los roles.'
+      );
+    }
+    throw mapSupabaseError(rpcError, 'No se pudo obtener el rol del usuario.');
   }
 
   return {
     isAuthenticated: true,
-    isAdmin: Boolean(data?.email),
-    email,
+    email: profile?.email || session.user.email || '',
+    rol: profile?.rol || 'aprendiz',
+    nombre: profile?.nombre || '',
+    documento: profile?.documento || '',
   };
 }
 
 /**
- * Inicia sesión como Administrador usando correo y contraseña de Supabase Auth.
+ * Inicia sesión con correo y contraseña y devuelve el perfil con su rol asignado.
  */
-export async function signInAdmin(email, password) {
+export async function signInUser(email, password) {
   const supabase = requireClient();
-  const cleanEmail = String(email ?? '').trim();
+  const cleanEmail = String(email ?? '').trim().toLowerCase();
 
   if (!cleanEmail || !password) {
-    throw new Error('Ingresa tu correo y contraseña de administrador.');
+    throw new Error('Ingresa tu correo y contraseña.');
   }
 
   const { data, error } = await supabase.auth.signInWithPassword({
@@ -452,40 +459,175 @@ export async function signInAdmin(email, password) {
     if (String(error.message).toLowerCase().includes('invalid login credentials')) {
       throw new Error('Correo o contraseña incorrectos.');
     }
+    if (String(error.message).toLowerCase().includes('email not confirmed')) {
+      throw new Error('Tu correo aún no está confirmado. Revisa tu bandeja o confirma el usuario en Supabase.');
+    }
     throw new Error(error.message || 'No se pudo iniciar sesión.');
   }
 
-  const userEmail = data.user?.email || cleanEmail;
-  const { data: adminRow, error: adminError } = await supabase
-    .from('administradores')
-    .select('email')
-    .maybeSingle();
+  const metadata = data.user?.user_metadata || {};
+  const { data: profile, error: rpcError } = await supabase.rpc('registrar_perfil_usuario', {
+    p_nombre: metadata.nombre || null,
+    p_documento: metadata.documento || null,
+  });
 
-  if (adminError) {
-    await supabase.auth.signOut();
-    throw mapSupabaseError(adminError, 'Error al verificar rol de administrador.');
+  if (rpcError) {
+    if (rpcError.code === 'PGRST202' || rpcError.code === '42883' || rpcError.code === '42P01') {
+      throw new Error(
+        'Falta ejecutar el Script SQL de Migración actualizado en Supabase para habilitar los roles.'
+      );
+    }
+    throw mapSupabaseError(rpcError, 'No se pudo verificar el rol del usuario.');
   }
 
-  if (!adminRow?.email) {
-    await supabase.auth.signOut();
-    const err = new Error(
-      `El usuario "${userEmail}" inició sesión, pero no está registrado en la tabla public.administradores.`
-    );
-    err.code = 'NOT_AUTHORIZED_ADMIN';
-    err.email = userEmail;
-    throw err;
-  }
-
-  return { email: userEmail, isAdmin: true };
+  return {
+    isAuthenticated: true,
+    email: profile?.email || data.user?.email || cleanEmail,
+    rol: profile?.rol || 'aprendiz',
+    nombre: profile?.nombre || '',
+    documento: profile?.documento || '',
+  };
 }
 
 /**
- * Cierra la sesión actual de Administrador.
+ * Registra una nueva cuenta en Supabase Auth (por defecto con rol 'aprendiz';
+ * si el Superadmin ya pre-autorizó ese correo como admin/superadmin, conserva ese rol).
  */
-export async function signOutAdmin() {
+export async function signUpUser({ email, password, nombre = '', documento = '' }) {
+  const supabase = requireClient();
+  const cleanEmail = String(email ?? '').trim().toLowerCase();
+  const cleanNombre = String(nombre ?? '').trim();
+  const cleanDoc = String(documento ?? '').replace(/\D/g, '');
+
+  if (!cleanEmail || !password || password.length < 6) {
+    throw new Error('Ingresa un correo válido y una contraseña de al menos 6 caracteres.');
+  }
+
+  const { data, error } = await supabase.auth.signUp({
+    email: cleanEmail,
+    password,
+    options: {
+      data: {
+        nombre: cleanNombre || null,
+        documento: cleanDoc || null,
+      },
+    },
+  });
+
+  if (error) {
+    throw new Error(error.message || 'No se pudo crear la cuenta.');
+  }
+
+  if (!data.session) {
+    return {
+      needsEmailConfirmation: true,
+      email: cleanEmail,
+    };
+  }
+
+  const { data: profile, error: rpcError } = await supabase.rpc('registrar_perfil_usuario', {
+    p_nombre: cleanNombre || null,
+    p_documento: cleanDoc || null,
+  });
+
+  if (rpcError) {
+    throw mapSupabaseError(rpcError, 'Cuenta creada, pero falta actualizar el Script SQL en Supabase.');
+  }
+
+  return {
+    needsEmailConfirmation: false,
+    profile: {
+      isAuthenticated: true,
+      email: profile?.email || cleanEmail,
+      rol: profile?.rol || 'aprendiz',
+      nombre: profile?.nombre || cleanNombre,
+      documento: profile?.documento || cleanDoc,
+    },
+  };
+}
+
+/**
+ * Cierra la sesión actual.
+ */
+export async function signOutUser() {
   const supabase = getSupabaseClient();
   if (!supabase) return;
   await supabase.auth.signOut();
+}
+
+/**
+ * Lista todos los usuarios y roles registrados (exclusivo para rol 'superadmin').
+ */
+export async function fetchPerfilesUsuarios() {
+  const supabase = requireClient();
+  const { data, error } = await supabase
+    .from('perfiles_usuarios')
+    .select('email, rol, nombre, documento, creado_en, actualizado_en')
+    .order('creado_en', { ascending: false });
+
+  if (error) throw mapSupabaseError(error, 'Error al cargar la lista de permisos.');
+  return data ?? [];
+}
+
+/**
+ * Crea o actualiza el rol y datos de un usuario por correo (exclusivo para 'superadmin').
+ */
+export async function upsertPerfilUsuario({ email, rol, nombre = '', documento = '' }) {
+  const supabase = requireClient();
+  const cleanEmail = String(email ?? '').trim().toLowerCase();
+  const validRoles = new Set(['superadmin', 'administrador', 'aprendiz']);
+
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Ingresa un correo electrónico válido.');
+  }
+  if (!validRoles.has(rol)) {
+    throw new Error('Selecciona un rol válido.');
+  }
+
+  const cleanDoc = String(documento ?? '').replace(/\D/g, '');
+  const payload = {
+    email: cleanEmail,
+    rol,
+    nombre: String(nombre ?? '').trim() || null,
+    documento: cleanDoc || null,
+    actualizado_en: new Date().toISOString(),
+  };
+
+  const { data, error } = await supabase
+    .from('perfiles_usuarios')
+    .upsert(payload, { onConflict: 'email' })
+    .select('email, rol, nombre, documento, creado_en, actualizado_en')
+    .single();
+
+  if (error) throw mapSupabaseError(error, 'Error al guardar el permiso del usuario.');
+  return data;
+}
+
+/**
+ * Cambia el rol de un usuario existente (exclusivo para 'superadmin').
+ */
+export async function updatePerfilRol(email, rol) {
+  const supabase = requireClient();
+  const cleanEmail = String(email ?? '').trim().toLowerCase();
+  const { data, error } = await supabase
+    .from('perfiles_usuarios')
+    .update({ rol, actualizado_en: new Date().toISOString() })
+    .eq('email', cleanEmail)
+    .select('email, rol, nombre, documento, creado_en, actualizado_en')
+    .single();
+
+  if (error) throw mapSupabaseError(error, 'Error al actualizar el rol.');
+  return data;
+}
+
+/**
+ * Elimina el registro de permiso de un usuario (exclusivo para 'superadmin').
+ */
+export async function deletePerfilUsuario(email) {
+  const supabase = requireClient();
+  const cleanEmail = String(email ?? '').trim().toLowerCase();
+  const { error } = await supabase.from('perfiles_usuarios').delete().eq('email', cleanEmail);
+  if (error) throw mapSupabaseError(error, 'Error al eliminar el permiso del usuario.');
 }
 
 /**

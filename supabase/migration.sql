@@ -1,13 +1,10 @@
 -- ============================================================================
--- Control de Asistencia SENA - Script SQL de Creación, Seguridad y Migración
+-- Control de Asistencia SENA - Script SQL de Seguridad, Roles y Migración
 -- ============================================================================
--- Este script es idempotente:
--- 1. Crea o actualiza centros_formacion, aprendices (con programa_formativo),
---    asistencias y administradores.
--- 2. Activa seguridad real con Row Level Security (RLS) para que SOLO los
---    administradores autenticados en Supabase Auth puedan leer/modificar todo.
--- 3. Crea la función segura consultar_asistencia_aprendiz() para que los
---    aprendices consulten únicamente su información básica sin poder modificar nada.
+-- Roles soportados en public.perfiles_usuarios:
+--   * 'superadmin'    : Acceso total + puede asignar, cambiar y revocar permisos.
+--   * 'administrador' : Gestiona centros, fichas, aprendices y asistencias.
+--   * 'aprendiz'      : Solo lectura básica (sin permisos de modificación).
 -- ============================================================================
 
 BEGIN;
@@ -148,16 +145,68 @@ EXCEPTION
     RAISE NOTICE 'No se pudo agregar asistencias_estado_check porque existen filas heredadas con otros estados.';
 END $$;
 
--- 4. Tabla de Administradores autorizados (Supabase Auth)
--- IMPORTANTE: Después de crear tu usuario en Authentication -> Users,
--- agrega su correo aquí:
---   INSERT INTO public.administradores (email) VALUES ('tu-correo@ejemplo.com') ON CONFLICT DO NOTHING;
+-- 4. Tabla de Perfiles y Roles (superadmin, administrador, aprendiz)
+CREATE TABLE IF NOT EXISTS public.perfiles_usuarios (
+  email text PRIMARY KEY,
+  rol text NOT NULL DEFAULT 'aprendiz' CHECK (rol IN ('superadmin', 'administrador', 'aprendiz')),
+  nombre text,
+  documento text,
+  creado_en timestamptz NOT NULL DEFAULT now(),
+  actualizado_en timestamptz NOT NULL DEFAULT now()
+);
+
+-- Mantener compatibilidad si existía public.administradores de la versión anterior:
+-- migra los administradores previos como 'superadmin' para que puedan otorgar permisos.
 CREATE TABLE IF NOT EXISTS public.administradores (
   email text PRIMARY KEY,
   creado_en timestamptz NOT NULL DEFAULT now()
 );
 
--- Función auxiliar que valida si el usuario autenticado es administrador
+INSERT INTO public.perfiles_usuarios (email, rol)
+SELECT lower(trim(email)), 'superadmin'
+FROM public.administradores
+WHERE trim(email) <> ''
+ON CONFLICT (email) DO NOTHING;
+
+-- Para nombrar tu primer Superadmin desde SQL Editor, ejecuta (cambiando el correo):
+--   INSERT INTO public.perfiles_usuarios (email, rol)
+--   VALUES ('tu-correo@ejemplo.com', 'superadmin')
+--   ON CONFLICT (email) DO UPDATE SET rol = 'superadmin';
+
+-- Funciones auxiliares de verificación de rol (SECURITY DEFINER)
+CREATE OR REPLACE FUNCTION public.get_my_role()
+RETURNS text
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT coalesce(
+    (
+      SELECT p.rol
+      FROM public.perfiles_usuarios p
+      WHERE lower(p.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+      LIMIT 1
+    ),
+    'aprendiz'
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_superadmin()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.perfiles_usuarios p
+    WHERE lower(p.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+      AND p.rol = 'superadmin'
+  );
+$$;
+
 CREATE OR REPLACE FUNCTION public.is_admin()
 RETURNS boolean
 LANGUAGE sql
@@ -167,14 +216,62 @@ SET search_path = public
 AS $$
   SELECT EXISTS (
     SELECT 1
-    FROM public.administradores
-    WHERE lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    FROM public.perfiles_usuarios p
+    WHERE lower(p.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+      AND p.rol IN ('superadmin', 'administrador')
   );
 $$;
 
--- 5. Función pública de SOLO LECTURA para la pantalla de Aprendiz
--- Permite consultar únicamente un aprendiz por documento exacto (6 a 12 dígitos)
--- sin exponer el listado completo de compañeros ni permitir modificaciones.
+-- Registra automáticamente al usuario autenticado como 'aprendiz' si aún no tiene perfil,
+-- conservando intacto cualquier rol previo ('superadmin' o 'administrador') asignado por el Superadmin.
+CREATE OR REPLACE FUNCTION public.registrar_perfil_usuario(
+  p_nombre text DEFAULT NULL,
+  p_documento text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_email text;
+  v_clean_doc text;
+  v_perfil record;
+BEGIN
+  v_email := lower(trim(coalesce(auth.jwt() ->> 'email', '')));
+  IF v_email = '' THEN
+    RAISE EXCEPTION 'Usuario no autenticado';
+  END IF;
+
+  v_clean_doc := nullif(regexp_replace(coalesce(p_documento, ''), '\D', '', 'g'), '');
+
+  INSERT INTO public.perfiles_usuarios (email, rol, nombre, documento)
+  VALUES (v_email, 'aprendiz', nullif(trim(coalesce(p_nombre, '')), ''), v_clean_doc)
+  ON CONFLICT (email) DO UPDATE
+    SET
+      nombre = coalesce(public.perfiles_usuarios.nombre, EXCLUDED.nombre),
+      documento = coalesce(public.perfiles_usuarios.documento, EXCLUDED.documento),
+      actualizado_en = now();
+
+  SELECT email, rol, nombre, documento, creado_en, actualizado_en
+  INTO v_perfil
+  FROM public.perfiles_usuarios
+  WHERE lower(email) = v_email
+  LIMIT 1;
+
+  RETURN jsonb_build_object(
+    'email', v_perfil.email,
+    'rol', v_perfil.rol,
+    'nombre', coalesce(v_perfil.nombre, ''),
+    'documento', coalesce(v_perfil.documento, '')
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.registrar_perfil_usuario(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.registrar_perfil_usuario(text, text) TO authenticated;
+
+-- 5. Función de SOLO LECTURA para consulta básica de Aprendiz
 CREATE OR REPLACE FUNCTION public.consultar_asistencia_aprendiz(
   p_documento text,
   p_fecha date DEFAULT (now() AT TIME ZONE 'America/Bogota')::date
@@ -271,18 +368,20 @@ CREATE INDEX IF NOT EXISTS idx_asistencias_fecha
 CREATE INDEX IF NOT EXISTS idx_asistencias_aprendiz_fecha
   ON public.asistencias (aprendiz_id, fecha);
 
--- 7. Row Level Security (RLS) estricta
+-- 7. Row Level Security (RLS) estricta por rol
 ALTER TABLE public.centros_formacion ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.aprendices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.asistencias ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.administradores ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.perfiles_usuarios ENABLE ROW LEVEL SECURITY;
 
--- Eliminar políticas abiertas anteriores
+-- Limpiar políticas heredadas
 DROP POLICY IF EXISTS "Acceso total centros_formacion" ON public.centros_formacion;
 DROP POLICY IF EXISTS "Acceso total aprendices" ON public.aprendices;
 DROP POLICY IF EXISTS "Acceso total asistencias" ON public.asistencias;
+DROP POLICY IF EXISTS "Usuario consulta su propio rol admin" ON public.administradores;
 
--- Políticas exclusivas para Administradores autenticados
+-- Tablas operativas: solo Administradores y Superadmin
 DROP POLICY IF EXISTS "Admin gestiona centros_formacion" ON public.centros_formacion;
 CREATE POLICY "Admin gestiona centros_formacion"
   ON public.centros_formacion
@@ -307,12 +406,47 @@ CREATE POLICY "Admin gestiona asistencias"
   USING (public.is_admin())
   WITH CHECK (public.is_admin());
 
--- Un usuario autenticado solo puede verificar su propio registro en administradores
-DROP POLICY IF EXISTS "Usuario consulta su propio rol admin" ON public.administradores;
+-- Tabla perfiles_usuarios: cada usuario ve su perfil; solo Superadmin ve y administra todos los roles
+DROP POLICY IF EXISTS "Ver propio perfil o superadmin" ON public.perfiles_usuarios;
+CREATE POLICY "Ver propio perfil o superadmin"
+  ON public.perfiles_usuarios
+  FOR SELECT
+  TO authenticated
+  USING (
+    lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    OR public.is_superadmin()
+  );
+
+DROP POLICY IF EXISTS "Superadmin inserta perfiles" ON public.perfiles_usuarios;
+CREATE POLICY "Superadmin inserta perfiles"
+  ON public.perfiles_usuarios
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (public.is_superadmin());
+
+DROP POLICY IF EXISTS "Superadmin actualiza permisos" ON public.perfiles_usuarios;
+CREATE POLICY "Superadmin actualiza permisos"
+  ON public.perfiles_usuarios
+  FOR UPDATE
+  TO authenticated
+  USING (public.is_superadmin())
+  WITH CHECK (public.is_superadmin());
+
+DROP POLICY IF EXISTS "Superadmin elimina perfiles" ON public.perfiles_usuarios;
+CREATE POLICY "Superadmin elimina perfiles"
+  ON public.perfiles_usuarios
+  FOR DELETE
+  TO authenticated
+  USING (public.is_superadmin());
+
+-- Compatibilidad tabla administradores
 CREATE POLICY "Usuario consulta su propio rol admin"
   ON public.administradores
   FOR SELECT
   TO authenticated
-  USING (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
+  USING (
+    lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    OR public.is_superadmin()
+  );
 
 COMMIT;
