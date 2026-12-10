@@ -41,7 +41,8 @@ export default function SupabaseConfigModal({ onClose, onConfigured, notify }) {
       setConfigInfo(updated);
       setConnectionReport({
         ok: true,
-        message: 'Conexión exitosa y tablas verificadas (centros_formacion, aprendices, asistencias).',
+        message:
+          'Conexión exitosa: tablas (centros_formacion, aprendices, asistencias, administradores) y consulta segura verificadas.',
       });
       notify({
         type: 'success',

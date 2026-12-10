@@ -396,3 +396,123 @@ export async function deleteAsistencia(aprendizId, fecha) {
 
   if (error) throw mapSupabaseError(error, 'Error al limpiar la marca de asistencia.');
 }
+
+/**
+ * Consulta la sesión actual y verifica si el usuario pertenece a public.administradores.
+ */
+export async function getAdminSessionStatus() {
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return { isAuthenticated: false, isAdmin: false, email: '' };
+  }
+
+  const {
+    data: { session },
+    error: sessionError,
+  } = await supabase.auth.getSession();
+
+  if (sessionError || !session?.user) {
+    return { isAuthenticated: false, isAdmin: false, email: '' };
+  }
+
+  const email = session.user.email || '';
+  const { data, error } = await supabase
+    .from('administradores')
+    .select('email')
+    .maybeSingle();
+
+  if (error) {
+    throw mapSupabaseError(error, 'No se pudo verificar el permiso de administrador.');
+  }
+
+  return {
+    isAuthenticated: true,
+    isAdmin: Boolean(data?.email),
+    email,
+  };
+}
+
+/**
+ * Inicia sesión como Administrador usando correo y contraseña de Supabase Auth.
+ */
+export async function signInAdmin(email, password) {
+  const supabase = requireClient();
+  const cleanEmail = String(email ?? '').trim();
+
+  if (!cleanEmail || !password) {
+    throw new Error('Ingresa tu correo y contraseña de administrador.');
+  }
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password,
+  });
+
+  if (error) {
+    if (String(error.message).toLowerCase().includes('invalid login credentials')) {
+      throw new Error('Correo o contraseña incorrectos.');
+    }
+    throw new Error(error.message || 'No se pudo iniciar sesión.');
+  }
+
+  const userEmail = data.user?.email || cleanEmail;
+  const { data: adminRow, error: adminError } = await supabase
+    .from('administradores')
+    .select('email')
+    .maybeSingle();
+
+  if (adminError) {
+    await supabase.auth.signOut();
+    throw mapSupabaseError(adminError, 'Error al verificar rol de administrador.');
+  }
+
+  if (!adminRow?.email) {
+    await supabase.auth.signOut();
+    const err = new Error(
+      `El usuario "${userEmail}" inició sesión, pero no está registrado en la tabla public.administradores.`
+    );
+    err.code = 'NOT_AUTHORIZED_ADMIN';
+    err.email = userEmail;
+    throw err;
+  }
+
+  return { email: userEmail, isAdmin: true };
+}
+
+/**
+ * Cierra la sesión actual de Administrador.
+ */
+export async function signOutAdmin() {
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+  await supabase.auth.signOut();
+}
+
+/**
+ * Consulta pública de SOLO LECTURA para un aprendiz por su documento exacto y fecha.
+ * Invoca la función RPC consultar_asistencia_aprendiz en Supabase (no permite modificaciones).
+ */
+export async function consultarAsistenciaAprendiz(documento, fecha) {
+  const supabase = requireClient();
+  const cleanDoc = String(documento ?? '').replace(/\D/g, '');
+
+  if (!/^\d{6,12}$/.test(cleanDoc)) {
+    throw new Error('Ingresa un número de documento válido (entre 6 y 12 dígitos).');
+  }
+
+  const { data, error } = await supabase.rpc('consultar_asistencia_aprendiz', {
+    p_documento: cleanDoc,
+    p_fecha: fecha || null,
+  });
+
+  if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') {
+      throw new Error(
+        'Falta actualizar el Script SQL en Supabase para habilitar la consulta de aprendiz.'
+      );
+    }
+    throw new Error(error.message || 'No se pudo consultar la asistencia.');
+  }
+
+  return data;
+}

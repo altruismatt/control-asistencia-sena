@@ -1,24 +1,32 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Database,
+  Eye,
   FileUp,
   Landmark,
   ListChecks,
   Loader2,
+  Lock,
+  LogOut,
+  ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
+import AdminLoginView from './components/AdminLoginView.jsx';
+import AprendizPortalView from './components/AprendizPortalView.jsx';
 import AsistenciaView from './components/AsistenciaView.jsx';
 import BrandMark from './components/BrandMark.jsx';
 import CentrosManager from './components/CentrosManager.jsx';
 import SupabaseConfigModal from './components/SupabaseConfigModal.jsx';
 import ToastContainer from './components/ToastContainer.jsx';
-import { getSupabaseConfig } from './lib/supabaseClient.js';
+import { getSupabaseClient, getSupabaseConfig } from './lib/supabaseClient.js';
 import {
   deleteAsistencia,
   fetchAprendicesByFicha,
   fetchAsistenciasByFecha,
   fetchCentros,
   fetchFichasByCentro,
+  getAdminSessionStatus,
+  signOutAdmin,
   updateFichaPrograma,
   upsertAsistencia,
 } from './services/attendanceService.js';
@@ -36,9 +44,16 @@ const NAV_ITEMS = [
 ];
 
 export default function App() {
+  const [viewMode, setViewMode] = useState('aprendiz'); // 'aprendiz' | 'admin'
   const [activeTab, setActiveTab] = useState('asistencia');
   const [configState, setConfigState] = useState(() => getSupabaseConfig());
   const [isConfigOpen, setIsConfigOpen] = useState(false);
+
+  const [adminSession, setAdminSession] = useState({
+    checked: false,
+    isAdmin: false,
+    email: '',
+  });
 
   const [centros, setCentros] = useState([]);
   const [loadingCentros, setLoadingCentros] = useState(false);
@@ -103,10 +118,57 @@ export default function App() {
     }
   }, [selectedFicha]);
 
-  // Cargar Centros de Formación
+  // Verificar sesión de Administrador al iniciar y ante cambios de Auth
+  const refreshAdminSession = useCallback(async () => {
+    if (!getSupabaseConfig().isConfigured) {
+      setAdminSession({ checked: true, isAdmin: false, email: '' });
+      return;
+    }
+
+    try {
+      const status = await getAdminSessionStatus();
+      setAdminSession({
+        checked: true,
+        isAdmin: status.isAdmin,
+        email: status.email,
+      });
+      if (status.isAdmin) {
+        setViewMode('admin');
+      }
+    } catch {
+      setAdminSession({ checked: true, isAdmin: false, email: '' });
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) refreshAdminSession();
+    }, 0);
+
+    const client = getSupabaseClient();
+    const subscription = client
+      ? client.auth.onAuthStateChange((event) => {
+          if (event === 'SIGNED_OUT') {
+            setAdminSession({ checked: true, isAdmin: false, email: '' });
+            setViewMode('aprendiz');
+          } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+            refreshAdminSession();
+          }
+        }).data.subscription
+      : null;
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      subscription?.unsubscribe();
+    };
+  }, [configState.isConfigured, configState.url, configState.anonKey, refreshAdminSession]);
+
+  // Cargar Centros de Formación (solo Administrador autenticado)
   const loadCentros = useCallback(
     async (preferredCentroId) => {
-      if (!getSupabaseConfig().isConfigured) {
+      if (!getSupabaseConfig().isConfigured || !adminSession.isAdmin) {
         setCentros([]);
         setFichas([]);
         setAprendices([]);
@@ -143,16 +205,16 @@ export default function App() {
         setLoadingCentros(false);
       }
     },
-    [notify]
+    [adminSession.isAdmin, notify]
   );
 
   // Cargar Fichas filtradas por el Centro seleccionado
   const loadFichas = useCallback(
     async (centroId, preferredFicha) => {
-      if (!centroId || !getSupabaseConfig().isConfigured) {
+      if (!centroId || !getSupabaseConfig().isConfigured || !adminSession.isAdmin) {
         setFichas([]);
         setSelectedFicha('');
-        return;
+        return [];
       }
 
       try {
@@ -176,13 +238,13 @@ export default function App() {
         return [];
       }
     },
-    [notify]
+    [adminSession.isAdmin, notify]
   );
 
   // Cargar Aprendices y Asistencias del día para Centro + Ficha + Fecha
   const loadAttendanceData = useCallback(
     async (centroId, ficha, fecha) => {
-      if (!centroId || !ficha || !fecha || !getSupabaseConfig().isConfigured) {
+      if (!centroId || !ficha || !fecha || !getSupabaseConfig().isConfigured || !adminSession.isAdmin) {
         setAprendices([]);
         setAttendanceMap({});
         return;
@@ -217,11 +279,11 @@ export default function App() {
         setLoadingAttendance(false);
       }
     },
-    [notify]
+    [adminSession.isAdmin, notify]
   );
 
   useEffect(() => {
-    if (!configState.isConfigured) return undefined;
+    if (!configState.isConfigured || !adminSession.isAdmin) return undefined;
     let active = true;
     const timer = setTimeout(() => {
       if (active) loadCentros();
@@ -230,10 +292,10 @@ export default function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, [configState.isConfigured, loadCentros]);
+  }, [configState.isConfigured, adminSession.isAdmin, loadCentros]);
 
   useEffect(() => {
-    if (!configState.isConfigured || !selectedCentroId) return undefined;
+    if (!configState.isConfigured || !adminSession.isAdmin || !selectedCentroId) return undefined;
     let active = true;
     const timer = setTimeout(() => {
       if (active) loadFichas(selectedCentroId);
@@ -242,10 +304,16 @@ export default function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, [configState.isConfigured, selectedCentroId, loadFichas]);
+  }, [configState.isConfigured, adminSession.isAdmin, selectedCentroId, loadFichas]);
 
   useEffect(() => {
-    if (!configState.isConfigured || !selectedCentroId || !selectedFicha || !selectedDate) {
+    if (
+      !configState.isConfigured ||
+      !adminSession.isAdmin ||
+      !selectedCentroId ||
+      !selectedFicha ||
+      !selectedDate
+    ) {
       return undefined;
     }
     let active = true;
@@ -256,7 +324,14 @@ export default function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, [configState.isConfigured, selectedCentroId, selectedFicha, selectedDate, loadAttendanceData]);
+  }, [
+    configState.isConfigured,
+    adminSession.isAdmin,
+    selectedCentroId,
+    selectedFicha,
+    selectedDate,
+    loadAttendanceData,
+  ]);
 
   const handleSelectCentro = (nextCentroId) => {
     setSelectedCentroId(nextCentroId);
@@ -437,18 +512,37 @@ export default function App() {
     );
   };
 
+  const handleAdminLoginSuccess = async (session) => {
+    setAdminSession({ checked: true, isAdmin: true, email: session.email });
+    setViewMode('admin');
+  };
+
+  const handleAdminLogout = async () => {
+    await signOutAdmin();
+    setAdminSession({ checked: true, isAdmin: false, email: '' });
+    setCentros([]);
+    setFichas([]);
+    setAprendices([]);
+    setAttendanceMap({});
+    setViewMode('aprendiz');
+    notify({
+      type: 'info',
+      title: 'Sesión cerrada',
+      message: 'Volviste a la pantalla pública de Aprendiz.',
+    });
+  };
+
   const handleConfigUpdated = () => {
     const nextConfig = getSupabaseConfig();
     setConfigState(nextConfig);
-    if (nextConfig.isConfigured) {
-      loadCentros();
-    } else {
-      setCentros([]);
-      setFichas([]);
-      setAprendices([]);
-      setAttendanceMap({});
-    }
+    setCentros([]);
+    setFichas([]);
+    setAprendices([]);
+    setAttendanceMap({});
+    refreshAdminSession();
   };
+
+  const isAdminActive = adminSession.isAdmin && viewMode === 'admin';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -464,60 +558,133 @@ export default function App() {
                 Control de Asistencia
               </h1>
               <p className="truncate text-[11px] font-medium text-slate-500">
-                Aprendices por Centro y Ficha · SENA
+                {isAdminActive
+                  ? 'Panel Administrador · SENA'
+                  : 'Consulta de Aprendiz (Solo lectura) · SENA'}
               </p>
             </div>
           </div>
 
-          {/* Navegación Desktop */}
-          <nav aria-label="Navegación principal" className="hidden items-center gap-1 md:flex">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
+          {/* Navegación Desktop solo en Panel Administrador */}
+          {isAdminActive && (
+            <nav aria-label="Navegación principal" className="hidden items-center gap-1 md:flex">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition ${
+                      isActive
+                        ? 'bg-emerald-700 text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" strokeWidth={1.75} />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
+          {/* Controles de rol y configuración */}
+          <div className="flex shrink-0 items-center gap-2">
+            {adminSession.isAdmin ? (
+              <>
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition ${
-                    isActive
-                      ? 'bg-emerald-700 text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  onClick={() => setViewMode(isAdminActive ? 'aprendiz' : 'admin')}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  {isAdminActive ? (
+                    <>
+                      <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span className="hidden sm:inline">Vista Aprendiz</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" strokeWidth={1.75} />
+                      <span>Panel Admin</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsConfigOpen(true)}
+                  aria-label="Configuración de Supabase"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      configState.isConfigured ? 'bg-emerald-600' : 'bg-amber-500'
+                    }`}
+                  />
+                  <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleAdminLogout}
+                  aria-label="Cerrar sesión de administrador"
+                  title="Cerrar sesión"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                >
+                  <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Salir</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {!configState.isConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => setIsConfigOpen(true)}
+                    aria-label="Configurar base de datos"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-950 transition hover:bg-amber-100"
+                  >
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+                    <span className="hidden sm:inline">Configurar BD</span>
+                    <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setViewMode(viewMode === 'admin' ? 'aprendiz' : 'admin')}
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition ${
+                    viewMode === 'admin'
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
                   }`}
                 >
-                  <Icon className="h-4 w-4" strokeWidth={1.75} />
-                  {item.label}
+                  {viewMode === 'admin' ? (
+                    <>
+                      <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Vista Aprendiz</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-3.5 w-3.5 text-slate-500" strokeWidth={1.75} />
+                      <span>Administrador</span>
+                    </>
+                  )}
                 </button>
-              );
-            })}
-          </nav>
-
-          {/* Botón estado Supabase */}
-          <button
-            type="button"
-            onClick={() => setIsConfigOpen(true)}
-            aria-label={configState.isConfigured ? 'Configuración de Supabase' : 'Configurar base de datos'}
-            className={`inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition ${
-              configState.isConfigured
-                ? 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
-                : 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
-            }`}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                configState.isConfigured ? 'bg-emerald-600' : 'animate-pulse bg-amber-500'
-              }`}
-            />
-            <span className="hidden sm:inline">
-              {configState.isConfigured ? 'Supabase' : 'Configurar BD'}
-            </span>
-            <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" strokeWidth={1.75} />
-          </button>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* Contenido principal con espacio inferior para barra móvil */}
-      <main className="mx-auto max-w-6xl px-3.5 pt-4 pb-28 sm:px-6 md:pb-10">
+      {/* Contenido principal */}
+      <main
+        className={`mx-auto max-w-6xl px-3.5 pt-4 sm:px-6 ${
+          isAdminActive ? 'pb-28 md:pb-10' : 'pb-10'
+        }`}
+      >
         {!configState.isConfigured && (
           <div className="mb-4 flex flex-col justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:p-5">
             <div className="flex items-start gap-3">
@@ -545,100 +712,116 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'asistencia' && (
-          <AsistenciaView
-            centros={centros}
-            selectedCentroId={selectedCentroId}
-            onSelectCentro={handleSelectCentro}
-            fichas={fichas}
-            selectedFicha={selectedFicha}
-            onSelectFicha={handleSelectFicha}
-            selectedDate={selectedDate}
-            onSelectDate={setSelectedDate}
-            aprendices={aprendices}
-            attendanceMap={attendanceMap}
-            savingMap={savingMap}
-            loadingData={loadingAttendance || loadingCentros}
-            onMarkStatus={handleMarkStatus}
-            onClearStatus={handleClearStatus}
-            onUpdatePrograma={handleUpdatePrograma}
-            onFichaUpdated={handleFichaUpdated}
-            onFichaDeleted={handleFichaDeleted}
-            onRefresh={() => loadAttendanceData(selectedCentroId, selectedFicha, selectedDate)}
-            onGoToImport={() => setActiveTab('cargar')}
-            onGoToCentros={() => setActiveTab('centros')}
-            notify={notify}
-          />
-        )}
-
-        {activeTab === 'cargar' && (
-          <Suspense
-            fallback={
-              <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-slate-200 bg-white">
-                <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
-              </div>
-            }
-          >
-            <ImportarFichaView
-              centros={centros}
-              selectedCentroId={selectedCentroId}
-              onSelectCentro={handleSelectCentro}
-              fichas={fichas}
-              onCentroCreated={handleCentroCreated}
-              onImportCompleted={handleImportCompleted}
-              notify={notify}
-              isSupabaseReady={configState.isConfigured}
-              onOpenConfig={() => setIsConfigOpen(true)}
-            />
-          </Suspense>
-        )}
-
-        {activeTab === 'centros' && (
-          <CentrosManager
-            centros={centros}
-            selectedCentroId={selectedCentroId}
-            onSelectCentro={handleSelectCentro}
-            onCentrosChanged={loadCentros}
-            onGoToAttendance={() => setActiveTab('asistencia')}
-            onGoToImport={() => setActiveTab('cargar')}
-            loading={loadingCentros}
-            notify={notify}
+        {viewMode === 'aprendiz' ? (
+          <AprendizPortalView isSupabaseReady={configState.isConfigured} notify={notify} />
+        ) : !adminSession.isAdmin ? (
+          <AdminLoginView
             isSupabaseReady={configState.isConfigured}
             onOpenConfig={() => setIsConfigOpen(true)}
+            onLoginSuccess={handleAdminLoginSuccess}
+            onBackToAprendiz={() => setViewMode('aprendiz')}
+            notify={notify}
           />
+        ) : (
+          <>
+            {activeTab === 'asistencia' && (
+              <AsistenciaView
+                centros={centros}
+                selectedCentroId={selectedCentroId}
+                onSelectCentro={handleSelectCentro}
+                fichas={fichas}
+                selectedFicha={selectedFicha}
+                onSelectFicha={handleSelectFicha}
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                aprendices={aprendices}
+                attendanceMap={attendanceMap}
+                savingMap={savingMap}
+                loadingData={loadingAttendance || loadingCentros}
+                onMarkStatus={handleMarkStatus}
+                onClearStatus={handleClearStatus}
+                onUpdatePrograma={handleUpdatePrograma}
+                onFichaUpdated={handleFichaUpdated}
+                onFichaDeleted={handleFichaDeleted}
+                onRefresh={() => loadAttendanceData(selectedCentroId, selectedFicha, selectedDate)}
+                onGoToImport={() => setActiveTab('cargar')}
+                onGoToCentros={() => setActiveTab('centros')}
+                notify={notify}
+              />
+            )}
+
+            {activeTab === 'cargar' && (
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-slate-200 bg-white">
+                    <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+                  </div>
+                }
+              >
+                <ImportarFichaView
+                  centros={centros}
+                  selectedCentroId={selectedCentroId}
+                  onSelectCentro={handleSelectCentro}
+                  fichas={fichas}
+                  onCentroCreated={handleCentroCreated}
+                  onImportCompleted={handleImportCompleted}
+                  notify={notify}
+                  isSupabaseReady={configState.isConfigured}
+                  onOpenConfig={() => setIsConfigOpen(true)}
+                />
+              </Suspense>
+            )}
+
+            {activeTab === 'centros' && (
+              <CentrosManager
+                centros={centros}
+                selectedCentroId={selectedCentroId}
+                onSelectCentro={handleSelectCentro}
+                onCentrosChanged={loadCentros}
+                onGoToAttendance={() => setActiveTab('asistencia')}
+                onGoToImport={() => setActiveTab('cargar')}
+                loading={loadingCentros}
+                notify={notify}
+                isSupabaseReady={configState.isConfigured}
+                onOpenConfig={() => setIsConfigOpen(true)}
+              />
+            )}
+          </>
         )}
       </main>
 
-      {/* Barra de navegación inferior para uso con una mano en móviles */}
-      <nav
-        aria-label="Navegación móvil"
-        className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pt-1.5 backdrop-blur-md md:hidden"
-      >
-        <div className="mx-auto grid max-w-md grid-cols-3 gap-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
-                  isActive
-                    ? 'bg-emerald-50 text-emerald-800'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <Icon
-                  className={`h-5 w-5 ${isActive ? 'text-emerald-700' : ''}`}
-                  strokeWidth={isActive ? 2 : 1.75}
-                />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Barra de navegación inferior para uso con una mano en móviles (solo Administrador) */}
+      {isAdminActive && (
+        <nav
+          aria-label="Navegación móvil"
+          className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pt-1.5 backdrop-blur-md md:hidden"
+        >
+          <div className="mx-auto grid max-w-md grid-cols-3 gap-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                    isActive
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon
+                    className={`h-5 w-5 ${isActive ? 'text-emerald-700' : ''}`}
+                    strokeWidth={isActive ? 2 : 1.75}
+                  />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
       {isConfigOpen && (
         <SupabaseConfigModal

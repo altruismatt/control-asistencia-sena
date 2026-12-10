@@ -1,29 +1,29 @@
 # Control de Asistencia SENA
 
-Aplicación web Mobile-First (PWA instalable en celulares y PC) para el control de asistencia de aprendices por **Centro de Formación**, **Ficha** y **Programa Formativo**, conectada a **Supabase**.
+Aplicación web Mobile-First (PWA instalable en celulares y PC) con **2 pantallas diferenciadas por rol y seguridad real en Supabase**:
+
+1. **Pantalla de Aprendiz (Solo lectura):** Consulta individual por número de documento y fecha mediante función RPC segura (`consultar_asistencia_aprendiz`). Muestra únicamente información básica (nombre, centro, ficha, programa, estado del día, hora y registros recientes) sin permitir modificaciones ni exponer datos de terceros.
+2. **Pantalla de Administrador (Supabase Auth + RLS):** Protegida por inicio de sesión con correo y contraseña y verificación contra la tabla `public.administradores`. Permite gestionar Centros de Formación, importar o editar/eliminar Fichas (PDF, Excel, Word, CSV, TXT, HTML), marcar asistencia en un toque y exportar reportes a Excel y CSV.
 
 ## Stack Tecnológico
 - **React + Vite + Tailwind CSS + Lucide Icons**
-- **`@supabase/supabase-js`** para persistencia en la nube
-- **`pdfjs-dist`** para extracción local de texto de PDFs (SOFIA Plus) en el navegador
-- **`xlsx`** para exportación a Excel (`.xlsx`) y CSV (`.csv`)
+- **`@supabase/supabase-js`** (Base de datos + Auth + RLS + RPC)
+- **`pdfjs-dist`**, **`xlsx`**, **`jszip`** para lectura local de documentos y exportación Excel/CSV
 
-## Configuración de Base de Datos (Supabase)
+## Configuración de Base de Datos y Administrador (Supabase)
 
 1. Crea un proyecto en [Supabase](https://supabase.com).
-2. Abre **SQL Editor** y ejecuta el script idempotente [`supabase/migration.sql`](supabase/migration.sql).  
-   *(Crea o actualiza `centros_formacion`, `aprendices` incluyendo `programa_formativo`, y `asistencias`, junto con índices, restricciones `UNIQUE` y políticas RLS).*
-3. Configura tus credenciales de una de estas dos formas:
-   - **Archivo `.env`** en la raíz del proyecto (ver `.env.example`):
-     ```env
-     VITE_SUPABASE_URL=https://tu-proyecto.supabase.co
-     VITE_SUPABASE_ANON_KEY=tu-anon-key-aqui
-     ```
-   - **Modal de Configuración** dentro de la app (botón **Supabase / Configurar BD** en la esquina superior derecha) para pegar la URL y la Anon Key manualmente en el navegador y copiar el SQL de migración.
+2. Abre **SQL Editor** y ejecuta [`supabase/migration.sql`](supabase/migration.sql).
+3. En **Authentication → Users → Add user**, crea tu usuario administrador con correo y contraseña (activa *Auto Confirm User*).
+4. Autoriza ese correo como administrador ejecutando en **SQL Editor**:
+   ```sql
+   INSERT INTO public.administradores (email)
+   VALUES ('tu-correo@ejemplo.com')
+   ON CONFLICT DO NOTHING;
+   ```
+5. Configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` en `.env` (ver [`.env.example`](.env.example)) o en el modal **Configurar BD** dentro de la app.
 
-## Despliegue en la Nube (para usar desde cualquier celular o lugar)
-
-El proyecto incluye configuración lista para **Firebase Hosting** (`firebase.json`), **Vercel** (`vercel.json`) y **Netlify** (`netlify.toml`), además de soporte PWA (`public/manifest.webmanifest`) para instalarlo en la pantalla de inicio del celular.
+## Scripts de Desarrollo
 
 ```bash
 npm install

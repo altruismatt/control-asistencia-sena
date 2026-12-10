@@ -1,9 +1,13 @@
 -- ============================================================================
--- Control de Asistencia SENA - Script SQL de Creación y Migración (Supabase)
+-- Control de Asistencia SENA - Script SQL de Creación, Seguridad y Migración
 -- ============================================================================
--- Este script es idempotente: funciona tanto en una base de datos nueva como
--- para actualizar una base de datos existente (agregando centros_formacion,
--- centro_id en aprendices, índices, restricciones UNIQUE y políticas RLS).
+-- Este script es idempotente:
+-- 1. Crea o actualiza centros_formacion, aprendices (con programa_formativo),
+--    asistencias y administradores.
+-- 2. Activa seguridad real con Row Level Security (RLS) para que SOLO los
+--    administradores autenticados en Supabase Auth puedan leer/modificar todo.
+-- 3. Crea la función segura consultar_asistencia_aprendiz() para que los
+--    aprendices consulten únicamente su información básica sin poder modificar nada.
 -- ============================================================================
 
 BEGIN;
@@ -26,7 +30,6 @@ CREATE TABLE IF NOT EXISTS public.aprendices (
   creado_en timestamptz NOT NULL DEFAULT now()
 );
 
--- Migración segura si la tabla aprendices ya existía sin centro_id, programa_formativo o creado_en
 ALTER TABLE public.aprendices
   ADD COLUMN IF NOT EXISTS centro_id int8;
 
@@ -36,7 +39,6 @@ ALTER TABLE public.aprendices
 ALTER TABLE public.aprendices
   ADD COLUMN IF NOT EXISTS creado_en timestamptz NOT NULL DEFAULT now();
 
--- Agregar clave foránea a centros_formacion si no existe
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -54,7 +56,6 @@ BEGIN
   END IF;
 END $$;
 
--- Si había aprendices previos sin centro_id asignado, asignarlos a un centro por defecto
 DO $$
 DECLARE
   v_default_centro_id int8;
@@ -75,11 +76,9 @@ BEGIN
   END IF;
 END $$;
 
--- Garantizar que centro_id no quede nulo para nuevos registros
 ALTER TABLE public.aprendices
   ALTER COLUMN centro_id SET NOT NULL;
 
--- Garantizar restricción UNIQUE sobre documento si la tabla ya existía sin ella
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -106,7 +105,6 @@ CREATE TABLE IF NOT EXISTS public.asistencias (
   CONSTRAINT asistencias_aprendiz_fecha_key UNIQUE (aprendiz_id, fecha)
 );
 
--- Si asistencias ya existía: limpiar posibles duplicados antiguos y asegurar UNIQUE(aprendiz_id, fecha)
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -121,7 +119,6 @@ BEGIN
           AND a.attnum = ANY(c.conkey)
       ) = ARRAY['aprendiz_id', 'fecha']
   ) THEN
-    -- Conservar el registro más reciente por (aprendiz_id, fecha) antes de crear la restricción
     DELETE FROM public.asistencias a
     USING public.asistencias b
     WHERE a.aprendiz_id = b.aprendiz_id
@@ -133,7 +130,6 @@ BEGIN
   END IF;
 END $$;
 
--- Garantizar validación CHECK sobre los estados permitidos
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -143,7 +139,6 @@ BEGIN
       AND contype = 'c'
       AND conname = 'asistencias_estado_check'
   ) THEN
-    -- Solo agregar si los datos existentes cumplen con los valores esperados
     ALTER TABLE public.asistencias
       ADD CONSTRAINT asistencias_estado_check
       CHECK (estado IN ('Asistió', 'Llegada tarde', 'Falta'));
@@ -153,7 +148,117 @@ EXCEPTION
     RAISE NOTICE 'No se pudo agregar asistencias_estado_check porque existen filas heredadas con otros estados.';
 END $$;
 
--- 4. Índices de rendimiento para consultas por Centro, Ficha, Documento y Fecha
+-- 4. Tabla de Administradores autorizados (Supabase Auth)
+-- IMPORTANTE: Después de crear tu usuario en Authentication -> Users,
+-- agrega su correo aquí:
+--   INSERT INTO public.administradores (email) VALUES ('tu-correo@ejemplo.com') ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS public.administradores (
+  email text PRIMARY KEY,
+  creado_en timestamptz NOT NULL DEFAULT now()
+);
+
+-- Función auxiliar que valida si el usuario autenticado es administrador
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.administradores
+    WHERE lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
+$$;
+
+-- 5. Función pública de SOLO LECTURA para la pantalla de Aprendiz
+-- Permite consultar únicamente un aprendiz por documento exacto (6 a 12 dígitos)
+-- sin exponer el listado completo de compañeros ni permitir modificaciones.
+CREATE OR REPLACE FUNCTION public.consultar_asistencia_aprendiz(
+  p_documento text,
+  p_fecha date DEFAULT (now() AT TIME ZONE 'America/Bogota')::date
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_doc text;
+  v_aprendiz record;
+  v_asistencia record;
+  v_historial jsonb;
+BEGIN
+  v_doc := regexp_replace(coalesce(p_documento, ''), '\D', '', 'g');
+  IF char_length(v_doc) < 6 OR char_length(v_doc) > 12 THEN
+    RETURN jsonb_build_object('encontrado', false);
+  END IF;
+
+  SELECT
+    a.id,
+    a.documento,
+    a.nombre,
+    a.numero_ficha,
+    a.programa_formativo,
+    c.nombre AS centro_nombre
+  INTO v_aprendiz
+  FROM public.aprendices a
+  JOIN public.centros_formacion c ON c.id = a.centro_id
+  WHERE a.documento = v_doc
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('encontrado', false);
+  END IF;
+
+  SELECT estado, hora_registro
+  INTO v_asistencia
+  FROM public.asistencias
+  WHERE aprendiz_id = v_aprendiz.id
+    AND fecha = coalesce(p_fecha, (now() AT TIME ZONE 'America/Bogota')::date)
+  LIMIT 1;
+
+  SELECT coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'fecha', h.fecha,
+        'estado', h.estado,
+        'hora_registro', h.hora_registro
+      )
+      ORDER BY h.fecha DESC
+    ),
+    '[]'::jsonb
+  )
+  INTO v_historial
+  FROM (
+    SELECT fecha, estado, hora_registro
+    FROM public.asistencias
+    WHERE aprendiz_id = v_aprendiz.id
+    ORDER BY fecha DESC
+    LIMIT 7
+  ) h;
+
+  RETURN jsonb_build_object(
+    'encontrado', true,
+    'nombre', v_aprendiz.nombre,
+    'documento', v_aprendiz.documento,
+    'centro_nombre', v_aprendiz.centro_nombre,
+    'numero_ficha', v_aprendiz.numero_ficha,
+    'programa_formativo', coalesce(v_aprendiz.programa_formativo, ''),
+    'fecha', coalesce(p_fecha, (now() AT TIME ZONE 'America/Bogota')::date),
+    'estado', coalesce(v_asistencia.estado, 'Pendiente'),
+    'hora_registro', v_asistencia.hora_registro,
+    'historial', v_historial
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.consultar_asistencia_aprendiz(text, date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.consultar_asistencia_aprendiz(text, date) TO anon, authenticated;
+
+-- 6. Índices de rendimiento
 CREATE INDEX IF NOT EXISTS idx_aprendices_centro_ficha
   ON public.aprendices (centro_id, numero_ficha);
 
@@ -166,35 +271,48 @@ CREATE INDEX IF NOT EXISTS idx_asistencias_fecha
 CREATE INDEX IF NOT EXISTS idx_asistencias_aprendiz_fecha
   ON public.asistencias (aprendiz_id, fecha);
 
--- 5. Row Level Security (RLS)
--- Habilita RLS y crea políticas de acceso para la clave pública (anon / authenticated).
--- Si más adelante integras Supabase Auth, restringe estas políticas por rol o usuario.
+-- 7. Row Level Security (RLS) estricta
 ALTER TABLE public.centros_formacion ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.aprendices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.asistencias ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.administradores ENABLE ROW LEVEL SECURITY;
 
+-- Eliminar políticas abiertas anteriores
 DROP POLICY IF EXISTS "Acceso total centros_formacion" ON public.centros_formacion;
-CREATE POLICY "Acceso total centros_formacion"
+DROP POLICY IF EXISTS "Acceso total aprendices" ON public.aprendices;
+DROP POLICY IF EXISTS "Acceso total asistencias" ON public.asistencias;
+
+-- Políticas exclusivas para Administradores autenticados
+DROP POLICY IF EXISTS "Admin gestiona centros_formacion" ON public.centros_formacion;
+CREATE POLICY "Admin gestiona centros_formacion"
   ON public.centros_formacion
   FOR ALL
-  TO anon, authenticated
-  USING (true)
-  WITH CHECK (true);
+  TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
 
-DROP POLICY IF EXISTS "Acceso total aprendices" ON public.aprendices;
-CREATE POLICY "Acceso total aprendices"
+DROP POLICY IF EXISTS "Admin gestiona aprendices" ON public.aprendices;
+CREATE POLICY "Admin gestiona aprendices"
   ON public.aprendices
   FOR ALL
-  TO anon, authenticated
-  USING (true)
-  WITH CHECK (true);
+  TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
 
-DROP POLICY IF EXISTS "Acceso total asistencias" ON public.asistencias;
-CREATE POLICY "Acceso total asistencias"
+DROP POLICY IF EXISTS "Admin gestiona asistencias" ON public.asistencias;
+CREATE POLICY "Admin gestiona asistencias"
   ON public.asistencias
   FOR ALL
-  TO anon, authenticated
-  USING (true)
-  WITH CHECK (true);
+  TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+-- Un usuario autenticado solo puede verificar su propio registro en administradores
+DROP POLICY IF EXISTS "Usuario consulta su propio rol admin" ON public.administradores;
+CREATE POLICY "Usuario consulta su propio rol admin"
+  ON public.administradores
+  FOR SELECT
+  TO authenticated
+  USING (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
 
 COMMIT;

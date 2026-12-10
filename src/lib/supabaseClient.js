@@ -153,8 +153,9 @@ export function getSupabaseClient() {
   if (!cachedClient || cachedSignature !== signature) {
     cachedClient = createClient(config.url, config.anonKey, {
       auth: {
-        persistSession: false,
-        autoRefreshToken: false,
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
       },
     });
     cachedSignature = signature;
@@ -164,7 +165,7 @@ export function getSupabaseClient() {
 }
 
 /**
- * Verifica conectividad y existencia de las 3 tablas requeridas en Supabase.
+ * Verifica conectividad, existencia de tablas y función RPC de consulta segura en Supabase.
  */
 export async function testSupabaseConnection(overrideUrl, overrideKey) {
   const rawInput = overrideUrl !== undefined ? overrideUrl : getSupabaseConfig().url;
@@ -183,12 +184,19 @@ export async function testSupabaseConnection(overrideUrl, overrideKey) {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const tables = ['centros_formacion', 'aprendices', 'asistencias'];
+  const tables = ['centros_formacion', 'aprendices', 'asistencias', 'administradores'];
   const status = {};
 
   for (const table of tables) {
-    // Usar GET limit(1) en lugar de HEAD para recibir el mensaje de error real de PostgREST si algo falla
     const { error } = await client.from(table).select('id').limit(1);
+    // Para administradores la PK es email (no id), así que si falla por columna id no cuenta como tabla faltante
+    if (error && table === 'administradores' && error.code === '42703') {
+      const { error: emailErr } = await client.from(table).select('email').limit(1);
+      status[table] = emailErr
+        ? { ok: false, message: emailErr.message || emailErr.code }
+        : { ok: true };
+      continue;
+    }
     if (error) {
       status[table] = { ok: false, message: error.message || error.code || 'Error desconocido' };
     } else {
@@ -196,13 +204,25 @@ export async function testSupabaseConnection(overrideUrl, overrideKey) {
     }
   }
 
+  const { error: rpcError } = await client.rpc('consultar_asistencia_aprendiz', {
+    p_documento: '000000',
+  });
+  if (rpcError) {
+    status.consultar_asistencia_aprendiz = {
+      ok: false,
+      message: rpcError.message || rpcError.code || 'Falta función RPC',
+    };
+  } else {
+    status.consultar_asistencia_aprendiz = { ok: true };
+  }
+
   const missing = Object.entries(status)
     .filter(([, value]) => !value.ok)
-    .map(([table, value]) => `${table}: ${value.message}`);
+    .map(([item, value]) => `${item}: ${value.message}`);
 
   if (missing.length > 0) {
     throw new Error(
-      `No se pudo validar las tablas (${missing.join(' | ')}). Verifica el Project URL (https://tuproyecto.supabase.co), la clave pública y que hayas ejecutado el Script SQL.`
+      `Falta actualizar la base de datos (${missing.join(' | ')}). Ejecuta el Script SQL de Migración actualizado en Supabase.`
     );
   }
 
