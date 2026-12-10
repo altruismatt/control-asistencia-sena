@@ -34,6 +34,7 @@ export default function AsistenciaView({
   onClearStatus,
   onUpdatePrograma,
   onFichaUpdated,
+  onFichaDeleted,
   onRefresh,
   onGoToImport,
   onGoToCentros,
@@ -330,7 +331,7 @@ export default function AsistenciaView({
                     className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 transition hover:bg-slate-100"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>Editar ficha / Retirar</span>
+                    <span>Editar / Borrar ficha</span>
                   </button>
                 </div>
               </div>
@@ -510,6 +511,7 @@ export default function AsistenciaView({
           aprendices={aprendices}
           onClose={() => setIsManageFichaOpen(false)}
           onFichaUpdated={onFichaUpdated}
+          onFichaDeleted={onFichaDeleted}
           notify={notify}
         />
       )}

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import {
   deleteAprendiz,
+  deleteFicha,
   updateAprendiz,
   updateFichaInfo,
   upsertAprendices,
@@ -29,6 +30,7 @@ export default function GestionarFichaModal({
   aprendices,
   onClose,
   onFichaUpdated,
+  onFichaDeleted,
   notify,
 }) {
   const [fichaDraft, setFichaDraft] = useState(numeroFicha);
@@ -48,6 +50,9 @@ export default function GestionarFichaModal({
   const [newDoc, setNewDoc] = useState('');
   const [newNombre, setNewNombre] = useState('');
   const [addingAprendiz, setAddingAprendiz] = useState(false);
+
+  const [confirmDeleteFicha, setConfirmDeleteFicha] = useState(false);
+  const [deletingFicha, setDeletingFicha] = useState(false);
 
   const filteredAprendices = useMemo(() => {
     const q = normalizeSearchText(filterText);
@@ -174,6 +179,28 @@ export default function GestionarFichaModal({
       notify({ type: 'error', title: 'Error al agregar', message: err.message });
     } finally {
       setAddingAprendiz(false);
+    }
+  };
+
+  const handleDeleteEntireFicha = async () => {
+    setDeletingFicha(true);
+    try {
+      const result = await deleteFicha(centroId, numeroFicha);
+      notify({
+        type: 'info',
+        title: `Ficha ${numeroFicha} eliminada`,
+        message: `Se eliminaron ${result.deletedCount} aprendices y su historial de asistencias.`,
+      });
+      onClose();
+      await onFichaDeleted(numeroFicha);
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'No se pudo borrar la ficha',
+        message: err.message,
+      });
+    } finally {
+      setDeletingFicha(false);
     }
   };
 
@@ -421,6 +448,55 @@ export default function GestionarFichaModal({
                 );
               })
             )}
+          </div>
+
+          {/* Zona para borrar toda la ficha */}
+          <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-rose-950">Eliminar ficha completa</h3>
+                <p className="mt-0.5 text-xs text-rose-800/90">
+                  {confirmDeleteFicha
+                    ? `¿Confirmas borrar la ficha ${numeroFicha} con sus ${aprendices.length} aprendices y todas sus asistencias?`
+                    : `Elimina la ficha ${numeroFicha}, sus aprendices y registros de asistencia de forma permanente.`}
+                </p>
+              </div>
+
+              {confirmDeleteFicha ? (
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={deletingFicha}
+                    onClick={handleDeleteEntireFicha}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
+                  >
+                    {deletingFicha ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    )}
+                    {deletingFicha ? 'Borrando...' : 'Sí, borrar ficha'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingFicha}
+                    onClick={() => setConfirmDeleteFicha(false)}
+                    className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteFicha(true)}
+                  className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Borrar ficha
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

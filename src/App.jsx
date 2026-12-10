@@ -411,6 +411,18 @@ export default function App() {
     }
   };
 
+  const handleFichaDeleted = async () => {
+    const remainingFichas = (await loadFichas(selectedCentroId, '')) || [];
+    const nextFicha = remainingFichas[0]?.numero_ficha || '';
+    setSelectedFicha(nextFicha);
+    if (nextFicha) {
+      await loadAttendanceData(selectedCentroId, nextFicha, selectedDate);
+    } else {
+      setAprendices([]);
+      setAttendanceMap({});
+    }
+  };
+
   const handleImportCompleted = async ({ centroId, ficha }) => {
     setSelectedCentroId(String(centroId));
     await loadFichas(String(centroId), ficha);
@@ -551,6 +563,7 @@ export default function App() {
             onClearStatus={handleClearStatus}
             onUpdatePrograma={handleUpdatePrograma}
             onFichaUpdated={handleFichaUpdated}
+            onFichaDeleted={handleFichaDeleted}
             onRefresh={() => loadAttendanceData(selectedCentroId, selectedFicha, selectedDate)}
             onGoToImport={() => setActiveTab('cargar')}
             onGoToCentros={() => setActiveTab('centros')}

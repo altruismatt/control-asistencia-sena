@@ -279,12 +279,60 @@ export async function updateFichaPrograma(centroId, numeroFicha, programaFormati
 }
 
 /**
- * Elimina un aprendiz de la base de datos.
+ * Elimina un aprendiz de la base de datos (limpiando primero sus asistencias).
  */
 export async function deleteAprendiz(aprendizId) {
   const supabase = requireClient();
+  const { error: attError } = await supabase
+    .from('asistencias')
+    .delete()
+    .eq('aprendiz_id', aprendizId);
+  if (attError) throw mapSupabaseError(attError, 'Error al eliminar las asistencias del aprendiz.');
+
   const { error } = await supabase.from('aprendices').delete().eq('id', aprendizId);
   if (error) throw mapSupabaseError(error, 'Error al eliminar el aprendiz.');
+}
+
+/**
+ * Elimina por completo una ficha de un centro (todos sus aprendices y sus asistencias).
+ */
+export async function deleteFicha(centroId, numeroFicha) {
+  const supabase = requireClient();
+  const cleanFicha = String(numeroFicha ?? '').trim();
+
+  if (!centroId || !cleanFicha) {
+    throw new Error('Selecciona un Centro y una Ficha válidos.');
+  }
+
+  const { data: students, error: fetchError } = await supabase
+    .from('aprendices')
+    .select('id')
+    .eq('centro_id', Number(centroId))
+    .eq('numero_ficha', cleanFicha);
+
+  if (fetchError) throw mapSupabaseError(fetchError, 'Error al consultar la ficha a eliminar.');
+
+  const ids = (students ?? []).map((s) => s.id);
+  const chunkSize = 200;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const batch = ids.slice(i, i + chunkSize);
+    const { error: attError } = await supabase
+      .from('asistencias')
+      .delete()
+      .in('aprendiz_id', batch);
+    if (attError) {
+      throw mapSupabaseError(attError, 'Error al eliminar las asistencias de la ficha.');
+    }
+  }
+
+  const { error: deleteError } = await supabase
+    .from('aprendices')
+    .delete()
+    .eq('centro_id', Number(centroId))
+    .eq('numero_ficha', cleanFicha);
+
+  if (deleteError) throw mapSupabaseError(deleteError, 'Error al eliminar la ficha.');
+  return { deletedCount: ids.length };
 }
 
 /**
