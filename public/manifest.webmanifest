@@ -1,0 +1,19 @@
+{
+  "name": "Control de Asistencia SENA",
+  "short_name": "Asistencia SENA",
+  "description": "Control rápido de asistencia de aprendices por Centro de Formación, Ficha y Programa Formativo.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
+  "theme_color": "#059669",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
