@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Database,
   Eye,
   FileUp,
@@ -16,6 +17,7 @@ import AsistenciaView from './components/AsistenciaView.jsx';
 import AuthLoginView from './components/AuthLoginView.jsx';
 import BrandMark from './components/BrandMark.jsx';
 import CentrosManager from './components/CentrosManager.jsx';
+import GuiaUsuarioView from './components/GuiaUsuarioView.jsx';
 import PermisosManager from './components/PermisosManager.jsx';
 import SupabaseConfigModal from './components/SupabaseConfigModal.jsx';
 import ToastContainer from './components/ToastContainer.jsx';
@@ -47,6 +49,7 @@ const BASE_ADMIN_NAV = [
 export default function App() {
   const [authScreenMode, setAuthScreenMode] = useState('login'); // 'login' | 'quick-lookup'
   const [adminPreviewAprendiz, setAdminPreviewAprendiz] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [activeTab, setActiveTab] = useState('asistencia');
   const [configState, setConfigState] = useState(() => getSupabaseConfig());
   const [isConfigOpen, setIsConfigOpen] = useState(false);
@@ -556,6 +559,7 @@ export default function App() {
   const handleAuthSuccess = (profile) => {
     setUserSession({ checked: true, ...profile });
     setAdminPreviewAprendiz(false);
+    setShowGuide(false);
     setActiveTab('asistencia');
   };
 
@@ -570,6 +574,7 @@ export default function App() {
       documento: '',
     });
     setAdminPreviewAprendiz(false);
+    setShowGuide(false);
     setAuthScreenMode('login');
     setCentros([]);
     setFichas([]);
@@ -592,19 +597,31 @@ export default function App() {
     refreshUserSession();
   };
 
-  const subtitleText = !userSession.isAuthenticated
+  const effectiveGuideRole = !userSession.isAuthenticated
     ? authScreenMode === 'quick-lookup'
-      ? 'Consulta de Aprendiz (Solo lectura) · SENA'
-      : 'Acceso por Roles · SENA'
-    : userSession.rol === 'superadmin'
-      ? adminPreviewAprendiz
-        ? 'Vista Aprendiz (Previsualización) · SENA'
-        : 'Superadministrador · SENA'
-      : userSession.rol === 'administrador'
+      ? 'aprendiz'
+      : 'visitante'
+    : !isAdminRole || adminPreviewAprendiz
+      ? 'aprendiz'
+      : userSession.rol === 'superadmin'
+        ? 'superadmin'
+        : 'administrador';
+
+  const subtitleText = showGuide
+    ? `Guía de uso (${effectiveGuideRole}) · SENA`
+    : !userSession.isAuthenticated
+      ? authScreenMode === 'quick-lookup'
+        ? 'Consulta de Aprendiz (Solo lectura) · SENA'
+        : 'Acceso por Roles · SENA'
+      : userSession.rol === 'superadmin'
         ? adminPreviewAprendiz
           ? 'Vista Aprendiz (Previsualización) · SENA'
-          : 'Administrador · SENA'
-        : 'Portal Aprendiz (Solo lectura) · SENA';
+          : 'Superadministrador · SENA'
+        : userSession.rol === 'administrador'
+          ? adminPreviewAprendiz
+            ? 'Vista Aprendiz (Previsualización) · SENA'
+            : 'Administrador · SENA'
+          : 'Portal Aprendiz (Solo lectura) · SENA';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -628,12 +645,15 @@ export default function App() {
             <nav aria-label="Navegación principal" className="hidden items-center gap-1 md:flex">
               {navItems.map((item) => {
                 const Icon = item.icon;
-                const isActive = activeTab === item.id;
+                const isActive = !showGuide && activeTab === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => {
+                      setShowGuide(false);
+                      setActiveTab(item.id);
+                    }}
                     className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition ${
                       isActive
                         ? 'bg-emerald-700 text-white'
@@ -648,15 +668,34 @@ export default function App() {
             </nav>
           )}
 
-          {/* Controles de sesión y rol */}
+          {/* Controles de sesión, guía y rol */}
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowGuide((prev) => !prev)}
+              aria-pressed={showGuide}
+              aria-label="Manual y guía de uso"
+              title="Manual y guía de uso según tu rol"
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition ${
+                showGuide
+                  ? 'border-emerald-700 bg-emerald-700 text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Guía</span>
+            </button>
+
             {userSession.isAuthenticated ? (
               <>
                 {isAdminRole && (
                   <>
                     <button
                       type="button"
-                      onClick={() => setAdminPreviewAprendiz((prev) => !prev)}
+                      onClick={() => {
+                        setShowGuide(false);
+                        setAdminPreviewAprendiz((prev) => !prev);
+                      }}
                       className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
                     >
                       {adminPreviewAprendiz ? (
@@ -717,7 +756,10 @@ export default function App() {
                 {authScreenMode === 'quick-lookup' && (
                   <button
                     type="button"
-                    onClick={() => setAuthScreenMode('login')}
+                    onClick={() => {
+                      setShowGuide(false);
+                      setAuthScreenMode('login');
+                    }}
                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
                   >
                     <Lock className="h-3.5 w-3.5 text-slate-600" strokeWidth={1.75} />
@@ -763,7 +805,14 @@ export default function App() {
           </div>
         )}
 
-        {!userSession.isAuthenticated ? (
+        {showGuide ? (
+          <GuiaUsuarioView
+            key={effectiveGuideRole}
+            effectiveRole={effectiveGuideRole}
+            onBack={() => setShowGuide(false)}
+            backLabel="Volver a la pantalla anterior"
+          />
+        ) : !userSession.isAuthenticated ? (
           authScreenMode === 'quick-lookup' ? (
             <AprendizPortalView isSupabaseReady={configState.isConfigured} notify={notify} />
           ) : (
@@ -771,7 +820,10 @@ export default function App() {
               isSupabaseReady={configState.isConfigured}
               onOpenConfig={() => setIsConfigOpen(true)}
               onAuthSuccess={handleAuthSuccess}
-              onOpenQuickLookup={() => setAuthScreenMode('quick-lookup')}
+              onOpenQuickLookup={() => {
+                setShowGuide(false);
+                setAuthScreenMode('quick-lookup');
+              }}
               notify={notify}
             />
           )
@@ -867,12 +919,15 @@ export default function App() {
           >
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive = !showGuide && activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    setShowGuide(false);
+                    setActiveTab(item.id);
+                  }}
                   className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold transition ${
                     isActive
                       ? 'bg-emerald-50 text-emerald-800'
