@@ -20,6 +20,7 @@ import BrandMark from './components/BrandMark.jsx';
 import CentrosManager from './components/CentrosManager.jsx';
 import GuiaUsuarioView from './components/GuiaUsuarioView.jsx';
 import PermisosManager from './components/PermisosManager.jsx';
+import ResetPasswordView from './components/ResetPasswordView.jsx';
 import SupabaseConfigModal from './components/SupabaseConfigModal.jsx';
 import ToastContainer from './components/ToastContainer.jsx';
 import { getSupabaseClient, getSupabaseConfig } from './lib/supabaseClient.js';
@@ -36,6 +37,7 @@ import {
   updateFichaPrograma,
   upsertAsistencia,
 } from './services/attendanceService.js';
+import { parseAuthCallbackParams } from './utils/authUrl.js';
 import { getCurrentLocalTime, getTodayLocalISO } from './utils/dateUtils.js';
 
 const ImportarFichaView = lazy(() => import('./components/ImportarFichaView.jsx'));
@@ -52,7 +54,22 @@ const BASE_ADMIN_NAV = [
 ];
 
 export default function App() {
+  const initialAuthCallback = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return { isRecovery: false, hasError: false, errorCode: '', errorMessage: '' };
+    }
+    return parseAuthCallbackParams(window.location.hash, window.location.search);
+  }, []);
+
   const [authScreenMode, setAuthScreenMode] = useState('login'); // 'login' | 'quick-lookup'
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(
+    () => initialAuthCallback.isRecovery
+  );
+  const [authUrlFeedback, setAuthUrlFeedback] = useState(() =>
+    initialAuthCallback.hasError
+      ? { type: 'error', message: initialAuthCallback.errorMessage }
+      : null
+  );
   const [adminPreviewAprendiz, setAdminPreviewAprendiz] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [activeTab, setActiveTab] = useState('asistencia');
@@ -99,7 +116,7 @@ export default function App() {
   const isAdminRole =
     userSession.isAuthenticated &&
     (userSession.rol === 'superadmin' || userSession.rol === 'administrador');
-  const showAdminDashboard = isAdminRole && !adminPreviewAprendiz;
+  const showAdminDashboard = isAdminRole && !adminPreviewAprendiz && !isPasswordRecovery;
 
   const navItems = useMemo(() => {
     if (!isSuperadmin) return BASE_ADMIN_NAV;
@@ -187,13 +204,30 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
-      if (active) refreshUserSession();
+      if (!active) return;
+      refreshUserSession();
+      if (initialAuthCallback.hasError) {
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
+        notify({
+          type: 'error',
+          title: 'Enlace expirado o no válido',
+          message: initialAuthCallback.errorMessage,
+          duration: 5000,
+        });
+      }
     }, 0);
 
     const client = getSupabaseClient();
     const subscription = client
       ? client.auth.onAuthStateChange((event) => {
-          if (event === 'SIGNED_OUT') {
+          if (event === 'PASSWORD_RECOVERY') {
+            setIsPasswordRecovery(true);
+            setShowGuide(false);
+            refreshUserSession();
+          } else if (event === 'SIGNED_OUT') {
+            setIsPasswordRecovery(false);
             setUserSession({
               checked: true,
               isAuthenticated: false,
@@ -214,7 +248,15 @@ export default function App() {
       clearTimeout(timer);
       subscription?.unsubscribe();
     };
-  }, [configState.isConfigured, configState.url, configState.anonKey, refreshUserSession]);
+  }, [
+    configState.isConfigured,
+    configState.url,
+    configState.anonKey,
+    initialAuthCallback.hasError,
+    initialAuthCallback.errorMessage,
+    notify,
+    refreshUserSession,
+  ]);
 
   // Cargar Centros de Formación (solo roles Administrador / Superadmin)
   const loadCentros = useCallback(
@@ -583,14 +625,29 @@ export default function App() {
   };
 
   const handleAuthSuccess = (profile) => {
+    setIsPasswordRecovery(false);
+    setAuthUrlFeedback(null);
     setUserSession({ checked: true, ...profile });
     setAdminPreviewAprendiz(false);
     setShowGuide(false);
     setActiveTab('asistencia');
   };
 
+  const handlePasswordRecoveryCompleted = async () => {
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    setIsPasswordRecovery(false);
+    await refreshUserSession();
+  };
+
   const handleLogout = async () => {
     await signOutUser();
+    if (typeof window !== 'undefined' && (window.location.hash || window.location.search.includes('code='))) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    setIsPasswordRecovery(false);
+    setAuthUrlFeedback(null);
     setUserSession({
       checked: true,
       isAuthenticated: false,
@@ -635,7 +692,9 @@ export default function App() {
 
   const subtitleText = showGuide
     ? `Guía de uso (${effectiveGuideRole}) · SENA`
-    : !userSession.isAuthenticated
+    : isPasswordRecovery
+      ? 'Restablecimiento de Contraseña · SENA'
+      : !userSession.isAuthenticated
       ? authScreenMode === 'quick-lookup'
         ? 'Consulta de Aprendiz (Solo lectura) · SENA'
         : 'Acceso por Roles · SENA'
@@ -725,7 +784,7 @@ export default function App() {
 
             {userSession.isAuthenticated ? (
               <>
-                {isAdminRole && (
+                {isAdminRole && !isPasswordRecovery && (
                   <>
                     <button
                       type="button"
@@ -849,12 +908,23 @@ export default function App() {
             onBack={() => setShowGuide(false)}
             backLabel="Volver a la pantalla anterior"
           />
+        ) : isPasswordRecovery ? (
+          <ResetPasswordView
+            userEmail={userSession.email}
+            onCompleted={handlePasswordRecoveryCompleted}
+            onCancel={handleLogout}
+            notify={notify}
+          />
         ) : !userSession.isAuthenticated ? (
           authScreenMode === 'quick-lookup' ? (
             <AprendizPortalView isSupabaseReady={configState.isConfigured} notify={notify} />
           ) : (
             <AuthLoginView
+              key={authUrlFeedback ? 'recovery-error' : 'auth-default'}
               isSupabaseReady={configState.isConfigured}
+              initialMode={authUrlFeedback ? 'forgot' : 'login'}
+              initialFeedback={authUrlFeedback}
+              onClearInitialFeedback={() => setAuthUrlFeedback(null)}
               onOpenConfig={() => setIsConfigOpen(true)}
               onAuthSuccess={handleAuthSuccess}
               onOpenQuickLookup={() => {

@@ -1,24 +1,34 @@
 import { useState } from 'react';
 import {
+  ArrowLeft,
   Eye,
   EyeOff,
   HelpCircle,
+  KeyRound,
   Loader2,
   Lock,
+  MailCheck,
   Search,
   SlidersHorizontal,
   UserPlus,
 } from 'lucide-react';
-import { signInUser, signUpUser } from '../services/attendanceService.js';
+import {
+  requestPasswordReset,
+  signInUser,
+  signUpUser,
+} from '../services/attendanceService.js';
 
 export default function AuthLoginView({
   isSupabaseReady,
+  initialMode = 'login',
+  initialFeedback = null,
+  onClearInitialFeedback,
   onOpenConfig,
   onAuthSuccess,
   onOpenQuickLookup,
   notify,
 }) {
-  const [mode, setMode] = useState('login'); // 'login' | 'signup'
+  const [mode, setMode] = useState(() => initialMode); // 'login' | 'signup' | 'forgot'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [nombre, setNombre] = useState('');
@@ -26,8 +36,14 @@ export default function AuthLoginView({
   const [showPassword, setShowPassword] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState(null);
+  const [feedback, setFeedback] = useState(() => initialFeedback);
   const [showGuide, setShowGuide] = useState(false);
+
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setFeedback(null);
+    if (onClearInitialFeedback) onClearInitialFeedback();
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -38,9 +54,22 @@ export default function AuthLoginView({
 
     setSubmitting(true);
     setFeedback(null);
+    if (onClearInitialFeedback) onClearInitialFeedback();
 
     try {
-      if (mode === 'login') {
+      if (mode === 'forgot') {
+        const res = await requestPasswordReset(email);
+        const successMsg = `Te enviamos un correo de recuperación a ${res.email}. Abre tu bandeja (o carpeta Spam) y toca el enlace para crear una contraseña nueva.`;
+        setFeedback({
+          type: 'success',
+          message: successMsg,
+        });
+        notify({
+          type: 'success',
+          title: 'Correo de recuperación enviado',
+          message: `Revisa la bandeja de ${res.email}.`,
+        });
+      } else if (mode === 'login') {
         const profile = await signInUser(email, password);
         notify({
           type: 'success',
@@ -74,7 +103,12 @@ export default function AuthLoginView({
       setFeedback({ type: 'error', message: err.message });
       notify({
         type: 'error',
-        title: mode === 'login' ? 'No se pudo iniciar sesión' : 'Error al registrarse',
+        title:
+          mode === 'forgot'
+            ? 'No se pudo enviar el enlace'
+            : mode === 'login'
+              ? 'No se pudo iniciar sesión'
+              : 'Error al registrarse',
         message: err.message,
       });
     } finally {
@@ -87,48 +121,52 @@ export default function AuthLoginView({
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="mb-4 flex items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
-            <Lock className="h-4 w-4" strokeWidth={1.75} />
+            {mode === 'forgot' ? (
+              <KeyRound className="h-4 w-4 text-emerald-700" strokeWidth={1.75} />
+            ) : (
+              <Lock className="h-4 w-4" strokeWidth={1.75} />
+            )}
           </div>
           <div>
-            <h2 className="text-lg font-bold text-slate-950">Iniciar Sesión</h2>
+            <h2 className="text-lg font-bold text-slate-950">
+              {mode === 'forgot' ? 'Recuperar Contraseña' : 'Iniciar Sesión'}
+            </h2>
             <p className="text-xs text-slate-500">
-              Accede según tu rol asignado: Superadmin, Administrador o Aprendiz.
+              {mode === 'forgot'
+                ? 'Te enviaremos un enlace seguro a tu correo electrónico para restablecerla.'
+                : 'Accede según tu rol asignado: Superadmin, Administrador o Aprendiz.'}
             </p>
           </div>
         </div>
 
         {/* Selector Login / Crear Cuenta */}
-        <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('login');
-              setFeedback(null);
-            }}
-            className={`min-h-[38px] rounded-md text-xs font-semibold transition ${
-              mode === 'login'
-                ? 'bg-white text-slate-950 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Ingresar
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('signup');
-              setFeedback(null);
-            }}
-            className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition ${
-              mode === 'signup'
-                ? 'bg-white text-slate-950 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <UserPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Crear cuenta
-          </button>
-        </div>
+        {mode !== 'forgot' && (
+          <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className={`min-h-[38px] rounded-md text-xs font-semibold transition ${
+                mode === 'login'
+                  ? 'bg-white text-slate-950 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Ingresar
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('signup')}
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition ${
+                mode === 'signup'
+                  ? 'bg-white text-slate-950 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Crear cuenta
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
@@ -147,36 +185,49 @@ export default function AuthLoginView({
             />
           </div>
 
-          <div>
-            <label htmlFor="auth-password" className="mb-1 block text-xs font-semibold text-slate-700">
-              Contraseña
-            </label>
-            <div className="relative">
-              <input
-                id="auth-password"
-                type={showPassword ? 'text' : 'password'}
-                required
-                minLength={6}
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Mínimo 6 caracteres"
-                className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pr-10 pl-3.5 text-sm text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                className="absolute inset-y-0 right-1 flex items-center px-2.5 text-slate-400 hover:text-slate-700"
-              >
-                {showPassword ? (
-                  <EyeOff className="h-4 w-4" strokeWidth={1.75} />
-                ) : (
-                  <Eye className="h-4 w-4" strokeWidth={1.75} />
+          {mode !== 'forgot' && (
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="auth-password" className="text-xs font-semibold text-slate-700">
+                  Contraseña
+                </label>
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('forgot')}
+                    className="text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    ¿Olvidaste tu contraseña?
+                  </button>
                 )}
-              </button>
+              </div>
+              <div className="relative">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Mínimo 6 caracteres"
+                  className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pr-10 pl-3.5 text-sm text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  className="absolute inset-y-0 right-1 flex items-center px-2.5 text-slate-400 hover:text-slate-700"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" strokeWidth={1.75} />
+                  ) : (
+                    <Eye className="h-4 w-4" strokeWidth={1.75} />
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {mode === 'signup' && (
             <>
@@ -213,12 +264,20 @@ export default function AuthLoginView({
             </>
           )}
 
+          {mode === 'forgot' && (
+            <p className="rounded-lg bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-600">
+              Al hacer clic en el enlace que llega a tu correo volverás automáticamente a esta pantalla para definir una contraseña nueva.
+            </p>
+          )}
+
           {feedback && (
             <div
               className={`rounded-lg border p-3 text-xs font-medium ${
                 feedback.type === 'error'
                   ? 'border-rose-200 bg-rose-50 text-rose-900'
-                  : 'border-sky-200 bg-sky-50 text-sky-900'
+                  : feedback.type === 'success'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-sky-200 bg-sky-50 text-sky-900'
               }`}
             >
               {feedback.message}
@@ -233,7 +292,16 @@ export default function AuthLoginView({
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                {mode === 'login' ? 'Validando acceso...' : 'Creando cuenta...'}
+                {mode === 'forgot'
+                  ? 'Enviando enlace...'
+                  : mode === 'login'
+                    ? 'Validando acceso...'
+                    : 'Creando cuenta...'}
+              </>
+            ) : mode === 'forgot' ? (
+              <>
+                <MailCheck className="h-4 w-4" strokeWidth={1.75} />
+                Enviar enlace de recuperación
               </>
             ) : mode === 'login' ? (
               'Entrar'
@@ -241,6 +309,17 @@ export default function AuthLoginView({
               'Crear cuenta'
             )}
           </button>
+
+          {mode === 'forgot' && (
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Volver a iniciar sesión
+            </button>
+          )}
         </form>
 
         {/* Acceso rápido de consulta para aprendiz sin cuenta + config BD */}

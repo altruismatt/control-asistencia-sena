@@ -80,8 +80,9 @@ export function buildSectionsForRole(effectiveRole) {
         lead: 'Al iniciar sesión, la aplicación consulta tu perfil en Supabase y abre automáticamente la pantalla autorizada para tu cuenta.',
         steps: [
           'Superadministrador: accede a todo el panel de administración y a la pestaña Permisos para otorgar o cambiar roles.',
-          'Administrador (Instructor): gestiona Centros, Fichas, toma asistencia en un toque y exporta reportes en Excel/CSV.',
-          'Aprendiz: consulta únicamente su información básica y su asistencia en modo solo lectura.',
+          'Administrador (Instructor): gestiona Centros, Fichas, toma asistencia en un toque, revisa excusas y exporta reportes en Excel/CSV.',
+          'Aprendiz: consulta únicamente su información básica, su asistencia y radica excusas médicas.',
+          '¿Olvidaste tu contraseña?: en la pantalla de ingreso toca "¿Olvidaste tu contraseña?", escribe tu correo y abre el enlace de recuperación para crear una contraseña nueva.',
         ],
         tips: [
           'Si te registras en "Crear cuenta", tu usuario nace automáticamente como Aprendiz por seguridad, salvo que el Superadministrador ya haya pre-autorizado tu correo como Administrador.',

@@ -556,6 +556,70 @@ export async function signOutUser() {
 }
 
 /**
+ * Envía un correo de recuperación de contraseña mediante Supabase Auth.
+ */
+export async function requestPasswordReset(email) {
+  const supabase = requireClient();
+  const cleanEmail = String(email ?? '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+    throw new Error('Ingresa un correo electrónico válido para recuperar tu contraseña.');
+  }
+
+  const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+  const { error } = await supabase.auth.resetPasswordForEmail(
+    cleanEmail,
+    redirectTo ? { redirectTo } : undefined
+  );
+
+  if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (msg.includes('rate limit') || error.status === 429 || error.code === 'over_email_send_rate_limit') {
+      throw new Error(
+        'Por seguridad, espera unos segundos antes de solicitar otro correo de recuperación.'
+      );
+    }
+    if (msg.includes('redirect')) {
+      throw new Error(
+        'Falta autorizar esta URL en Supabase (Authentication → URL Configuration → Redirect URLs).'
+      );
+    }
+    throw new Error(error.message || 'No se pudo enviar el correo de recuperación.');
+  }
+
+  return { email: cleanEmail };
+}
+
+/**
+ * Actualiza la contraseña del usuario autenticado (usado al volver desde el enlace de recuperación).
+ */
+export async function updateUserPassword(newPassword) {
+  const supabase = requireClient();
+  const cleanPassword = String(newPassword ?? '');
+  if (cleanPassword.length < 6) {
+    throw new Error('La nueva contraseña debe tener al menos 6 caracteres.');
+  }
+
+  const { error } = await supabase.auth.updateUser({
+    password: cleanPassword,
+  });
+
+  if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (msg.includes('same_password') || msg.includes('different from the old password')) {
+      throw new Error('La nueva contraseña debe ser diferente a la contraseña anterior.');
+    }
+    if (msg.includes('session missing') || msg.includes('jwt') || error.status === 401) {
+      throw new Error(
+        'Tu enlace de recuperación expiró. Vuelve a solicitar un enlace desde la pantalla de inicio.'
+      );
+    }
+    throw new Error(error.message || 'No se pudo actualizar la contraseña.');
+  }
+
+  return { ok: true };
+}
+
+/**
  * Lista todos los usuarios y roles registrados (exclusivo para rol 'superadmin').
  */
 export async function fetchPerfilesUsuarios() {
