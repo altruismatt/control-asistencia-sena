@@ -271,7 +271,31 @@ $$;
 REVOKE ALL ON FUNCTION public.registrar_perfil_usuario(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.registrar_perfil_usuario(text, text) TO authenticated;
 
--- 5. Función de SOLO LECTURA para consulta básica de Aprendiz
+-- 4b. Tabla de Excusas Médicas / Justificaciones de Inasistencia
+CREATE TABLE IF NOT EXISTS public.excusas (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  aprendiz_id bigint NOT NULL REFERENCES public.aprendices(id) ON DELETE CASCADE,
+  fecha date NOT NULL,
+  motivo text NOT NULL,
+  estado text NOT NULL DEFAULT 'Pendiente'
+    CHECK (estado IN ('Pendiente', 'Aprobada', 'Denegada')),
+  archivo_path text,
+  archivo_nombre text,
+  archivo_mime text,
+  archivo_size integer,
+  observacion_admin text,
+  revisado_por text,
+  revisado_en timestamptz,
+  creado_en timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_excusas_aprendiz_fecha
+  ON public.excusas (aprendiz_id, fecha DESC, creado_en DESC);
+
+CREATE INDEX IF NOT EXISTS idx_excusas_estado_fecha
+  ON public.excusas (estado, fecha DESC, creado_en DESC);
+
+-- 5. Función de SOLO LECTURA para consulta básica de Aprendiz (incluye excusas radicadas)
 CREATE OR REPLACE FUNCTION public.consultar_asistencia_aprendiz(
   p_documento text,
   p_fecha date DEFAULT (now() AT TIME ZONE 'America/Bogota')::date
@@ -287,6 +311,7 @@ DECLARE
   v_aprendiz record;
   v_asistencia record;
   v_historial jsonb;
+  v_excusas jsonb;
 BEGIN
   v_doc := regexp_replace(coalesce(p_documento, ''), '\D', '', 'g');
   IF char_length(v_doc) < 6 OR char_length(v_doc) > 12 THEN
@@ -337,6 +362,32 @@ BEGIN
     LIMIT 7
   ) h;
 
+  SELECT coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', e.id,
+        'fecha', e.fecha,
+        'motivo', e.motivo,
+        'estado', e.estado,
+        'observacion_admin', coalesce(e.observacion_admin, ''),
+        'tiene_archivo', (e.archivo_path IS NOT NULL AND e.archivo_path <> ''),
+        'archivo_nombre', coalesce(e.archivo_nombre, ''),
+        'creado_en', e.creado_en,
+        'revisado_en', e.revisado_en
+      )
+      ORDER BY e.fecha DESC, e.creado_en DESC
+    ),
+    '[]'::jsonb
+  )
+  INTO v_excusas
+  FROM (
+    SELECT id, fecha, motivo, estado, observacion_admin, archivo_path, archivo_nombre, creado_en, revisado_en
+    FROM public.excusas
+    WHERE aprendiz_id = v_aprendiz.id
+    ORDER BY fecha DESC, creado_en DESC
+    LIMIT 10
+  ) e;
+
   RETURN jsonb_build_object(
     'encontrado', true,
     'nombre', v_aprendiz.nombre,
@@ -347,13 +398,126 @@ BEGIN
     'fecha', coalesce(p_fecha, (now() AT TIME ZONE 'America/Bogota')::date),
     'estado', coalesce(v_asistencia.estado, 'Pendiente'),
     'hora_registro', v_asistencia.hora_registro,
-    'historial', v_historial
+    'historial', v_historial,
+    'excusas', v_excusas
   );
 END;
 $$;
 
 REVOKE ALL ON FUNCTION public.consultar_asistencia_aprendiz(text, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.consultar_asistencia_aprendiz(text, date) TO anon, authenticated;
+
+-- 5b. Función RPC controlada para que el Aprendiz radique una excusa médica (queda Pendiente)
+CREATE OR REPLACE FUNCTION public.registrar_excusa_aprendiz(
+  p_documento text,
+  p_fecha date,
+  p_motivo text,
+  p_archivo_path text DEFAULT NULL,
+  p_archivo_nombre text DEFAULT NULL,
+  p_archivo_mime text DEFAULT NULL,
+  p_archivo_size integer DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_doc text;
+  v_motivo text;
+  v_aprendiz record;
+  v_excusa_id bigint;
+BEGIN
+  v_doc := regexp_replace(coalesce(p_documento, ''), '\D', '', 'g');
+  IF char_length(v_doc) < 6 OR char_length(v_doc) > 12 THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'mensaje', 'Ingresa un número de documento válido de 6 a 12 dígitos.'
+    );
+  END IF;
+
+  IF p_fecha IS NULL THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'mensaje', 'Debes seleccionar la fecha de la inasistencia o novedad.'
+    );
+  END IF;
+
+  v_motivo := btrim(coalesce(p_motivo, ''));
+  IF char_length(v_motivo) < 5 THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'mensaje', 'Describe brevemente la causa o motivo de la excusa (mínimo 5 caracteres).'
+    );
+  END IF;
+
+  IF char_length(v_motivo) > 1500 THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'mensaje', 'La descripción de la excusa no puede superar los 1500 caracteres.'
+    );
+  END IF;
+
+  SELECT id, nombre
+  INTO v_aprendiz
+  FROM public.aprendices
+  WHERE documento = v_doc
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'mensaje', 'No encontramos un aprendiz registrado con ese número de documento.'
+    );
+  END IF;
+
+  IF p_archivo_path IS NOT NULL
+     AND btrim(p_archivo_path) <> ''
+     AND btrim(p_archivo_path) !~ ('^' || v_doc || '/[a-zA-Z0-9._-]+$') THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'mensaje', 'La ruta del archivo soporte no es válida.'
+    );
+  END IF;
+
+  INSERT INTO public.excusas (
+    aprendiz_id,
+    fecha,
+    motivo,
+    estado,
+    archivo_path,
+    archivo_nombre,
+    archivo_mime,
+    archivo_size
+  )
+  VALUES (
+    v_aprendiz.id,
+    p_fecha,
+    v_motivo,
+    'Pendiente',
+    NULLIF(btrim(coalesce(p_archivo_path, '')), ''),
+    NULLIF(left(btrim(coalesce(p_archivo_nombre, '')), 180), ''),
+    NULLIF(left(btrim(coalesce(p_archivo_mime, '')), 100), ''),
+    CASE
+      WHEN p_archivo_size IS NOT NULL AND p_archivo_size > 0 AND p_archivo_size <= 5242880
+        THEN p_archivo_size
+      ELSE NULL
+    END
+  )
+  RETURNING id INTO v_excusa_id;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'id', v_excusa_id,
+    'aprendiz_nombre', v_aprendiz.nombre,
+    'estado', 'Pendiente',
+    'mensaje', 'Excusa radicada correctamente. Queda pendiente de revisión.'
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.registrar_excusa_aprendiz(text, date, text, text, text, text, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.registrar_excusa_aprendiz(text, date, text, text, text, text, integer) TO anon, authenticated;
 
 -- 6. Índices de rendimiento
 CREATE INDEX IF NOT EXISTS idx_aprendices_centro_ficha
@@ -447,6 +611,62 @@ CREATE POLICY "Usuario consulta su propio rol admin"
   USING (
     lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
     OR public.is_superadmin()
+  );
+
+-- Políticas para excusas médicas (solo administradores revisan/editan/eliminan; aprendices usan RPC)
+ALTER TABLE public.excusas ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Admins gestionan excusas" ON public.excusas;
+CREATE POLICY "Admins gestionan excusas"
+  ON public.excusas
+  FOR ALL
+  TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+-- Bucket privado de Supabase Storage para soportes médicos (máximo 5 MB)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'excusas-medicas',
+  'excusas-medicas',
+  false,
+  5242880,
+  ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+-- Políticas de Storage (sin ALTER TABLE storage.objects para evitar error 42501 en SQL Editor)
+DROP POLICY IF EXISTS "Subir soportes excusas medicas" ON storage.objects;
+CREATE POLICY "Subir soportes excusas medicas"
+  ON storage.objects
+  FOR INSERT
+  TO anon, authenticated
+  WITH CHECK (
+    bucket_id = 'excusas-medicas'
+    AND name ~ '^[0-9]{6,12}/[a-zA-Z0-9._-]+$'
+  );
+
+DROP POLICY IF EXISTS "Admins ven soportes excusas medicas" ON storage.objects;
+CREATE POLICY "Admins ven soportes excusas medicas"
+  ON storage.objects
+  FOR SELECT
+  TO authenticated
+  USING (
+    bucket_id = 'excusas-medicas'
+    AND public.is_admin()
+  );
+
+DROP POLICY IF EXISTS "Admins eliminan soportes excusas medicas" ON storage.objects;
+CREATE POLICY "Admins eliminan soportes excusas medicas"
+  ON storage.objects
+  FOR DELETE
+  TO authenticated
+  USING (
+    bucket_id = 'excusas-medicas'
+    AND public.is_admin()
   );
 
 COMMIT;

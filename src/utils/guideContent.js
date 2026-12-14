@@ -9,6 +9,7 @@ export const ROLE_LABELS = {
       'Cargar fichas (PDF, Excel, Word, CSV, TXT, HTML, Pegar o Manual)',
       'Editar fichas, retirar aprendices y borrar fichas completas',
       'Tomar asistencia en un toque y exportar Excel Completo / Faltas y Tarde / CSV',
+      'Revisar excusas médicas (ver soporte, aprobar o denegar)',
       'Asignar, cambiar y revocar roles desde la pestaña Permisos',
     ],
     restrictions: [
@@ -25,6 +26,7 @@ export const ROLE_LABELS = {
       'Importar fichas desde PDF, Excel, Word, CSV, TXT, HTML o registro manual',
       'Editar número de ficha, programa formativo, datos de aprendices o retirarlos',
       'Tomar asistencia en un toque y exportar Excel Completo / Faltas y Tarde / CSV',
+      'Revisar excusas médicas (abrir soporte privado, aprobar o denegar)',
       'Previsualizar el portal de solo lectura mediante Vista Aprendiz',
     ],
     restrictions: [
@@ -32,18 +34,20 @@ export const ROLE_LABELS = {
     ],
   },
   aprendiz: {
-    title: 'Aprendiz (Solo lectura)',
+    title: 'Aprendiz (Solo lectura + Excusas)',
     summary:
-      'Acceso de consulta personal: ves tu información básica, tu estado de asistencia por fecha y tus últimos registros sin poder modificar nada.',
+      'Acceso de consulta personal: ves tu información básica, tu estado de asistencia por fecha y puedes radicar excusas médicas sin modificar registros de asistencia.',
     badgeClass: 'border-slate-200 bg-slate-100 text-slate-800',
     permissions: [
       'Consultar tu estado de asistencia del día o de cualquier fecha anterior',
       'Ver tu Centro de Formación, número de Ficha, Programa Formativo y hora de registro',
       'Revisar tu historial de los últimos 7 registros marcados',
+      'Subir excusas médicas (PDF o imagen) con la causa de la falta y consultar su estado (Pendiente, Aprobada o Denegada)',
     ],
     restrictions: [
       'No puedes marcar, editar ni borrar asistencias',
-      'No puedes ver los documentos ni registros de otros aprendices',
+      'No puedes aprobar ni denegar excusas médicas',
+      'No puedes ver los documentos, excusas ni registros de otros aprendices',
       'No tienes acceso a cargar fichas, centros, exportaciones ni permisos',
     ],
   },
@@ -54,8 +58,8 @@ export const ROLE_LABELS = {
     badgeClass: 'border-slate-200 bg-slate-50 text-slate-700',
     permissions: [
       'Iniciar sesión con correo y contraseña para abrir tu panel según tu rol',
-      'Crear cuenta nueva (inicia con rol Aprendiz de solo lectura)',
-      'Consultar asistencia básica por número de documento si el acceso rápido está habilitado',
+      'Crear cuenta nueva (inicia con rol Aprendiz)',
+      'Consultar asistencia básica y radicar excusa por documento si el acceso rápido está habilitado',
     ],
     restrictions: [
       'Sin iniciar sesión como Administrador o Superadmin no se puede leer ni modificar ninguna tabla de la base de datos.',
@@ -133,13 +137,29 @@ export function buildSectionsForRole(effectiveRole) {
         ],
       },
       {
+        id: 'excusas-aprendiz',
+        iconName: 'fileText',
+        title: '3. Cómo subir una excusa médica o justificar una falta',
+        lead: 'Si faltaste o tuviste una incapacidad médica, puedes enviar tu soporte y explicación directamente desde tu portal.',
+        steps: [
+          'Primero consulta tu asistencia con tu número de documento para validar tus datos.',
+          'En la sección "Excusa médica o justificación de falta", selecciona la fecha de la inasistencia o novedad.',
+          'Pulsa "Subir excusa médica" para adjuntar tu incapacidad o comprobante (PDF, JPG, PNG o WEBP de hasta 5 MB).',
+          'Escribe de forma clara la causa o motivo de la ausencia y toca "Enviar excusa para revisión".',
+          'En "Mis excusas radicadas" verás si tu solicitud está Pendiente de revisión, Aprobada o Denegada junto con la observación del instructor.',
+        ],
+        tips: [
+          'Tus archivos médicos se guardan en un almacenamiento privado: únicamente los instructores/administradores autorizados pueden abrirlos para revisarlos.',
+        ],
+      },
+      {
         id: 'privacidad-aprendiz',
         iconName: 'lock',
-        title: '3. Seguridad y privacidad de tu cuenta',
-        lead: 'Tu rol tiene bloqueado cualquier cambio en la base de datos.',
+        title: '4. Seguridad y privacidad de tu cuenta',
+        lead: 'Tu rol tiene bloqueado cualquier cambio directo sobre asistencias o excusas de otros.',
         steps: [
           'No puedes modificar estados de asistencia, editar fichas ni eliminar registros.',
-          'No es posible ver los listados, documentos ni asistencias de otros aprendices.',
+          'No es posible ver los listados, documentos, excusas ni asistencias de otros aprendices.',
           'Cuando termines de revisar en un computador compartido, pulsa "Salir" arriba a la derecha.',
         ],
         tips: [],
@@ -213,11 +233,27 @@ export function buildSectionsForRole(effectiveRole) {
       title: '5. Exportación de Reportes en Excel y CSV',
       lead: 'Genera planillas listas para entregar o enviar a coordinación al finalizar la jornada.',
       steps: [
-        'Excel Completo (.xlsx): descarga un libro con filtros de tabla (AutoFilter) y 3 hojas: "Asistencia del Día", "Faltas y Tarde" (solo novedades) y "Resumen" (totales y porcentaje de asistencia).',
+        'Excel Completo (.xlsx): descarga un libro con filtros de tabla (AutoFilter) y 3 hojas: "Asistencia del Día" (incluye columnas de Excusa y Motivo Excusa), "Faltas y Tarde" (solo novedades) y "Resumen" (totales y porcentaje de asistencia).',
         'Faltas y Tarde (N) (.xlsx): descarga un archivo Excel exclusivo con la tabla de aprendices que tuvieron Falta o Llegada tarde en la fecha elegida.',
         'CSV: descarga el listado del día en formato CSV UTF-8 compatible con Excel.',
       ],
       tips: [],
+    },
+    {
+      id: 'excusas-admin',
+      iconName: 'fileText',
+      title: '6. Revisión de Excusas Médicas (Excusas)',
+      lead: 'Centraliza las excusas enviadas por aprendices para verificar soportes médicos y aprobar o denegar cada solicitud.',
+      steps: [
+        'Abre la pestaña "Excusas" (muestra un contador numérico cuando hay solicitudes pendientes).',
+        'Filtra por estado (Pendientes, Aprobadas, Denegadas o Todas), Centro de Formación, Ficha, Fecha o busca por nombre/documento/motivo.',
+        'Pulsa "Ver soporte médico" para abrir de forma segura el PDF o imagen privada mediante un enlace temporal válido por 5 minutos.',
+        'Escribe una observación opcional para el aprendiz y elige "Aprobar excusa" (puedes marcar la casilla para actualizar automáticamente la asistencia de ese día a Asistió) o "Denegar excusa".',
+        'Si un aprendiz te entrega la incapacidad personalmente, usa "Registrar excusa" para cargarla manualmente seleccionando al aprendiz de la ficha activa.',
+      ],
+      tips: [
+        'En la pestaña Asistencia, las tarjetas de aprendices que tengan excusa radicada en esa fecha muestran una etiqueta con su estado (Pendiente, Aprobada o Denegada).',
+      ],
     },
   ];
 
@@ -226,7 +262,7 @@ export function buildSectionsForRole(effectiveRole) {
       {
         id: 'permisos-superadmin',
         iconName: 'shield',
-        title: '6. Gestión de Permisos y Roles (Exclusivo Superadmin)',
+        title: '7. Gestión de Permisos y Roles (Exclusivo Superadmin)',
         lead: 'Solo tu rol puede otorgar, cambiar o revocar permisos de acceso desde la pestaña "Permisos".',
         steps: [
           'Abre la pestaña "Permisos".',
@@ -242,15 +278,16 @@ export function buildSectionsForRole(effectiveRole) {
       {
         id: 'seguridad-bd',
         iconName: 'lock',
-        title: '7. Cómo funciona la seguridad en Supabase y Config BD',
-        lead: 'Los permisos están protegidos directamente en la base de datos (RLS), no solo en la interfaz.',
+        title: '8. Cómo funciona la seguridad en Supabase y Config BD',
+        lead: 'Los permisos y soportes médicos están protegidos directamente en la base de datos (RLS) y almacenamiento privado.',
         steps: [
-          'Las tablas centros_formacion, aprendices, asistencias y perfiles_usuarios tienen Row Level Security (RLS) activado: únicamente usuarios autenticados con rol Superadmin o Administrador pueden consultarlas o editarlas.',
-          'Los usuarios con rol Aprendiz (o consultas sin sesión) no tienen acceso a las tablas; solo ejecutan la función segura de solo lectura consultar_asistencia_aprendiz.',
+          'Las tablas centros_formacion, aprendices, asistencias, excusas y perfiles_usuarios tienen Row Level Security (RLS) activado: únicamente usuarios autenticados con rol Superadmin o Administrador pueden consultarlas o editarlas.',
+          'Los archivos adjuntos de excusas médicas se almacenan en el bucket privado excusas-medicas: solo administradores autenticados pueden leer o abrir enlaces temporales firmados.',
+          'Los usuarios con rol Aprendiz (o consultas sin sesión) solo pueden consultar su propio registro mediante consultar_asistencia_aprendiz y radicar excusas mediante registrar_excusa_aprendiz.',
           'En el botón de configuración (engranaje) puedes revisar la conexión con Supabase o copiar nuevamente el Script SQL de Migración.',
         ],
         tips: [
-          'Si deseas cerrar el acceso anónimo por completo para que ni siquiera un aprendiz sin cuenta pueda consultar por documento, desactiva "Allow new users to sign up" en Supabase Auth y revoca el permiso anon sobre consultar_asistencia_aprendiz.',
+          'Si deseas cerrar el acceso anónimo por completo para que ni siquiera un aprendiz sin cuenta pueda consultar por documento, desactiva "Allow new users to sign up" en Supabase Auth y revoca el permiso anon sobre las funciones RPC.',
         ],
       }
     );

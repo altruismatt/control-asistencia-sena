@@ -658,3 +658,378 @@ export async function consultarAsistenciaAprendiz(documento, fecha) {
 
   return data;
 }
+
+const EXCUSES_BUCKET = 'excusas-medicas';
+const MAX_EXCUSA_FILE_BYTES = 5 * 1024 * 1024;
+const EXT_TO_MIME = {
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+const MIME_TO_EXT = {
+  'application/pdf': 'pdf',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+function isMissingSchemaObjectError(error) {
+  if (!error) return false;
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    error.code === '42P01' ||
+    error.code === '42883' ||
+    error.code === 'PGRST202' ||
+    error.code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the table') ||
+    msg.includes('could not find the function')
+  );
+}
+
+/**
+ * Valida tamaño y formato del soporte médico (PDF o imagen hasta 5 MB).
+ */
+export function validateExcusaFile(file) {
+  if (!file) {
+    throw new Error('Selecciona un archivo PDF o imagen de soporte.');
+  }
+  if (file.size > MAX_EXCUSA_FILE_BYTES) {
+    throw new Error('El soporte médico supera el límite de 5 MB.');
+  }
+
+  const rawName = String(file.name || '').trim();
+  const extFromName = rawName.includes('.') ? rawName.split('.').pop().toLowerCase() : '';
+  const mimeFromFile = String(file.type || '').toLowerCase();
+
+  let ext = EXT_TO_MIME[extFromName] ? extFromName : MIME_TO_EXT[mimeFromFile] || '';
+  const mime = MIME_TO_EXT[mimeFromFile] ? mimeFromFile : EXT_TO_MIME[ext] || '';
+
+  if (!ext || !mime) {
+    throw new Error('Formato no compatible. Sube un archivo PDF, JPG, PNG o WEBP.');
+  }
+
+  return { ext, mime };
+}
+
+/**
+ * Sube un soporte médico al bucket privado de Supabase Storage usando upsert: false.
+ */
+export async function uploadExcusaArchivo(documento, file) {
+  const supabase = requireClient();
+  const cleanDoc = String(documento ?? '').replace(/\D/g, '');
+  if (cleanDoc.length < 6 || cleanDoc.length > 12) {
+    throw new Error('Número de documento inválido para asociar el soporte.');
+  }
+
+  const { ext, mime } = validateExcusaFile(file);
+  const randomSuffix = Math.random().toString(36).slice(2, 10);
+  const uniqueName = `${Date.now()}-${randomSuffix}.${ext}`;
+  const archivoPath = `${cleanDoc}/${uniqueName}`;
+
+  const { error } = await supabase.storage.from(EXCUSES_BUCKET).upload(archivoPath, file, {
+    upsert: false,
+    contentType: mime,
+  });
+
+  if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (msg.includes('bucket') || msg.includes('not found')) {
+      throw new Error(
+        'Falta crear el depósito privado de excusas en Supabase. Ejecuta el Script SQL de Migración actualizado.'
+      );
+    }
+    throw mapSupabaseError(error, 'No se pudo subir el soporte médico.');
+  }
+
+  return {
+    archivoPath,
+    archivoNombre: String(file.name || uniqueName).slice(0, 180),
+    archivoMime: mime,
+    archivoSize: file.size,
+  };
+}
+
+/**
+ * Radica una excusa médica desde el Portal Aprendiz mediante RPC SECURITY DEFINER.
+ */
+export async function registrarExcusaAprendiz({ documento, fecha, motivo, file = null }) {
+  const supabase = requireClient();
+  const cleanDoc = String(documento ?? '').replace(/\D/g, '');
+  if (cleanDoc.length < 6 || cleanDoc.length > 12) {
+    throw new Error('Ingresa un número de documento válido de 6 a 12 dígitos.');
+  }
+  if (!fecha) {
+    throw new Error('Selecciona la fecha de la inasistencia o novedad.');
+  }
+  const cleanMotivo = String(motivo ?? '').trim();
+  if (cleanMotivo.length < 5) {
+    throw new Error('Escribe la causa o motivo de la excusa (mínimo 5 caracteres).');
+  }
+  if (cleanMotivo.length > 1500) {
+    throw new Error('La descripción de la excusa no puede superar 1500 caracteres.');
+  }
+
+  let uploaded = null;
+  if (file) {
+    uploaded = await uploadExcusaArchivo(cleanDoc, file);
+  }
+
+  const { data, error } = await supabase.rpc('registrar_excusa_aprendiz', {
+    p_documento: cleanDoc,
+    p_fecha: fecha,
+    p_motivo: cleanMotivo,
+    p_archivo_path: uploaded?.archivoPath ?? null,
+    p_archivo_nombre: uploaded?.archivoNombre ?? null,
+    p_archivo_mime: uploaded?.archivoMime ?? null,
+    p_archivo_size: uploaded?.archivoSize ?? null,
+  });
+
+  if (error) {
+    if (isMissingSchemaObjectError(error)) {
+      throw new Error(
+        'Falta actualizar el Script SQL en Supabase para habilitar el módulo de excusas médicas.'
+      );
+    }
+    throw new Error(error.message || 'No se pudo radicar la excusa médica.');
+  }
+
+  if (!data?.ok) {
+    throw new Error(data?.mensaje || 'No se pudo radicar la excusa médica.');
+  }
+
+  return data;
+}
+
+/**
+ * Permite a un administrador o instructor registrar una excusa médica manualmente.
+ */
+export async function createExcusaAdmin({
+  aprendizId,
+  documento,
+  fecha,
+  motivo,
+  file = null,
+  estado = 'Pendiente',
+  observacion = '',
+  revisadoPor = '',
+}) {
+  const supabase = requireClient();
+  if (!aprendizId) throw new Error('Selecciona un aprendiz válido.');
+  if (!fecha) throw new Error('Selecciona la fecha de la excusa.');
+
+  const cleanMotivo = String(motivo ?? '').trim();
+  if (cleanMotivo.length < 5) {
+    throw new Error('Escribe la causa o motivo de la excusa (mínimo 5 caracteres).');
+  }
+
+  let uploaded = null;
+  if (file) {
+    uploaded = await uploadExcusaArchivo(documento, file);
+  }
+
+  const normalizedEstado = ['Pendiente', 'Aprobada', 'Denegada'].includes(estado)
+    ? estado
+    : 'Pendiente';
+  const cleanObs = String(observacion ?? '').trim();
+
+  const payload = {
+    aprendiz_id: aprendizId,
+    fecha,
+    motivo: cleanMotivo,
+    estado: normalizedEstado,
+    archivo_path: uploaded?.archivoPath ?? null,
+    archivo_nombre: uploaded?.archivoNombre ?? null,
+    archivo_mime: uploaded?.archivoMime ?? null,
+    archivo_size: uploaded?.archivoSize ?? null,
+    observacion_admin: cleanObs || null,
+    revisado_por: normalizedEstado === 'Pendiente' ? null : String(revisadoPor ?? '').trim() || null,
+    revisado_en: normalizedEstado === 'Pendiente' ? null : new Date().toISOString(),
+  };
+
+  const { data, error } = await supabase
+    .from('excusas')
+    .insert(payload)
+    .select(
+      'id, aprendiz_id, fecha, motivo, estado, archivo_path, archivo_nombre, archivo_mime, archivo_size, observacion_admin, revisado_por, revisado_en, creado_en'
+    )
+    .single();
+
+  if (error) throw mapSupabaseError(error, 'No se pudo registrar la excusa médica.');
+  return data;
+}
+
+/**
+ * Lista las excusas médicas con filtros para el panel Administrador / Superadmin.
+ */
+export async function fetchExcusasAdmin({ centroId, numeroFicha, fecha, estado } = {}) {
+  const supabase = requireClient();
+  let query = supabase
+    .from('excusas')
+    .select(
+      'id, aprendiz_id, fecha, motivo, estado, archivo_path, archivo_nombre, archivo_mime, archivo_size, observacion_admin, revisado_por, revisado_en, creado_en, aprendices!inner(id, centro_id, numero_ficha, programa_formativo, documento, nombre, centros_formacion(id, nombre))'
+    )
+    .order('creado_en', { ascending: false })
+    .limit(200);
+
+  if (centroId) {
+    query = query.eq('aprendices.centro_id', Number(centroId));
+  }
+  if (numeroFicha) {
+    query = query.eq('aprendices.numero_ficha', String(numeroFicha));
+  }
+  if (fecha) {
+    query = query.eq('fecha', fecha);
+  }
+  if (estado && estado !== 'Todas') {
+    query = query.eq('estado', estado);
+  }
+
+  const { data, error } = await query;
+  if (error) throw mapSupabaseError(error, 'Error al cargar las excusas médicas.');
+
+  return (data ?? []).map((row) => ({
+    ...row,
+    aprendiz: row.aprendices
+      ? {
+          id: row.aprendices.id,
+          centro_id: row.aprendices.centro_id,
+          numero_ficha: row.aprendices.numero_ficha,
+          programa_formativo: row.aprendices.programa_formativo || '',
+          documento: row.aprendices.documento,
+          nombre: row.aprendices.nombre,
+          centro_nombre: row.aprendices.centros_formacion?.nombre || 'Sin centro',
+        }
+      : null,
+  }));
+}
+
+/**
+ * Obtiene la cantidad de excusas médicas pendientes de revisión.
+ */
+export async function fetchPendingExcusasCount() {
+  const client = getSupabaseClient();
+  if (!client) return 0;
+
+  const { count, error } = await client
+    .from('excusas')
+    .select('id', { count: 'exact', head: true })
+    .eq('estado', 'Pendiente');
+
+  if (error) {
+    if (isMissingSchemaObjectError(error)) return 0;
+    return 0;
+  }
+  return count ?? 0;
+}
+
+/**
+ * Obtiene la excusa más reciente por aprendiz para una fecha específica (para AsistenciaView y Excel).
+ */
+export async function fetchExcusasByAprendicesAndFecha(aprendizIds, fecha) {
+  const supabase = requireClient();
+  if (!aprendizIds?.length || !fecha) return {};
+
+  const { data, error } = await supabase
+    .from('excusas')
+    .select('id, aprendiz_id, fecha, motivo, estado, observacion_admin, archivo_path, archivo_nombre, creado_en')
+    .in('aprendiz_id', aprendizIds)
+    .eq('fecha', fecha)
+    .order('creado_en', { ascending: false });
+
+  if (error) {
+    if (isMissingSchemaObjectError(error)) return {};
+    throw mapSupabaseError(error, 'Error al cargar el estado de excusas del día.');
+  }
+
+  const map = {};
+  for (const row of data ?? []) {
+    if (!map[row.aprendiz_id]) {
+      map[row.aprendiz_id] = row;
+    }
+  }
+  return map;
+}
+
+/**
+ * Genera una URL temporal firmada (5 min) para que solo administradores vean el soporte privado.
+ */
+export async function getExcusaSignedUrl(archivoPath, expiresInSeconds = 300) {
+  const supabase = requireClient();
+  if (!archivoPath) throw new Error('Esta excusa no tiene archivo soporte adjunto.');
+
+  const { data, error } = await supabase.storage
+    .from(EXCUSES_BUCKET)
+    .createSignedUrl(archivoPath, expiresInSeconds);
+
+  if (error || !data?.signedUrl) {
+    throw mapSupabaseError(error, 'No se pudo generar el enlace seguro del soporte médico.');
+  }
+  return data.signedUrl;
+}
+
+/**
+ * Aprueba, deniega o devuelve a pendiente una excusa médica (y opcionalmente marca Asistió).
+ */
+export async function revisarExcusa({
+  excusaId,
+  estado,
+  observacion = '',
+  revisadoPor = '',
+  marcarAsistio = false,
+  aprendizId,
+  fecha,
+}) {
+  const supabase = requireClient();
+  if (!excusaId) throw new Error('Excusa no válida.');
+  if (!['Aprobada', 'Denegada', 'Pendiente'].includes(estado)) {
+    throw new Error('Estado de revisión inválido.');
+  }
+
+  const cleanObs = String(observacion ?? '').trim();
+  const updatePayload = {
+    estado,
+    observacion_admin: cleanObs || null,
+    revisado_por: estado === 'Pendiente' ? null : String(revisadoPor ?? '').trim() || null,
+    revisado_en: estado === 'Pendiente' ? null : new Date().toISOString(),
+  };
+
+  const { data, error } = await supabase
+    .from('excusas')
+    .update(updatePayload)
+    .eq('id', excusaId)
+    .select(
+      'id, aprendiz_id, fecha, motivo, estado, observacion_admin, revisado_por, revisado_en'
+    )
+    .single();
+
+  if (error) throw mapSupabaseError(error, 'No se pudo actualizar el estado de la excusa.');
+
+  let asistencia = null;
+  if (estado === 'Aprobada' && marcarAsistio && aprendizId && fecha) {
+    asistencia = await upsertAsistencia({
+      aprendizId,
+      fecha,
+      estado: 'Asistió',
+    });
+  }
+
+  return { excusa: data, asistencia };
+}
+
+/**
+ * Elimina una excusa médica y su archivo soporte privado en Storage si existe.
+ */
+export async function deleteExcusa({ excusaId, archivoPath = '' }) {
+  const supabase = requireClient();
+  if (!excusaId) throw new Error('Excusa no válida.');
+
+  const { error } = await supabase.from('excusas').delete().eq('id', excusaId);
+  if (error) throw mapSupabaseError(error, 'No se pudo eliminar la excusa médica.');
+
+  if (archivoPath) {
+    await supabase.storage.from(EXCUSES_BUCKET).remove([archivoPath]).catch(() => null);
+  }
+}

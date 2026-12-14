@@ -222,6 +222,9 @@ describe('dateUtils & exportReport', () => {
         2: { estado: 'Falta', hora_registro: '07:20:00' },
         3: { estado: 'Llegada tarde', hora_registro: '07:35:00' },
       },
+      excusasMap: {
+        2: { estado: 'Pendiente', motivo: 'Cita médica EPS' },
+      },
     };
 
     const rows = buildReportRows(params);
@@ -234,7 +237,7 @@ describe('dateUtils & exportReport', () => {
       'Resumen',
     ]);
     expect(fullWbResult.workbook.Sheets['Asistencia del Día']['!autofilter']).toEqual({
-      ref: 'A1:I4',
+      ref: 'A1:K4',
     });
 
     const novedadesSheetRows = XLSX.utils.sheet_to_json(
@@ -242,6 +245,8 @@ describe('dateUtils & exportReport', () => {
     );
     expect(novedadesSheetRows).toHaveLength(2);
     expect(novedadesSheetRows.map((r) => r.Estado)).toEqual(['Falta', 'Llegada tarde']);
+    expect(novedadesSheetRows[0].Excusa).toBe('Pendiente');
+    expect(novedadesSheetRows[0]['Motivo Excusa']).toBe('Cita médica EPS');
 
     const onlyNovedadesResult = await buildAsistenciaWorkbook(params, { onlyNovedades: true });
     expect(onlyNovedadesResult.fileName).toBe('Faltas_y_Tarde_Ficha_2847192_2026-12-10.xlsx');

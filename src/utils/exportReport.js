@@ -17,9 +17,11 @@ export function buildReportRows({
   fecha,
   aprendices,
   attendanceMap,
+  excusasMap = {},
 }) {
   return aprendices.map((aprendiz) => {
     const record = attendanceMap[aprendiz.id];
+    const excusa = excusasMap[aprendiz.id];
     return {
       'Centro de Formación': centroNombre || 'Sin centro',
       Ficha: numeroFicha || aprendiz.numero_ficha || '',
@@ -29,6 +31,8 @@ export function buildReportRows({
       Nombre: aprendiz.nombre,
       Estado: record?.estado || 'Pendiente',
       Hora: record?.hora_registro ? formatTimeDisplay(record.hora_registro) : '—',
+      Excusa: excusa?.estado || 'Sin excusa',
+      'Motivo Excusa': excusa?.motivo || '—',
     };
   });
 }
@@ -55,10 +59,24 @@ function buildNumberedTableSheet(XLSX, rows, emptyMessage) {
         'Nombre',
         'Estado',
         'Hora',
+        'Excusa',
+        'Motivo Excusa',
       ],
-      ['', emptyMessage, '', '', '', '', '', '', ''],
+      ['', emptyMessage, '', '', '', '', '', '', '', '', ''],
     ]);
-    emptySheet['!cols'] = [{ wch: 6 }, { wch: 36 }, { wch: 14 }, { wch: 36 }, { wch: 14 }, { wch: 16 }, { wch: 32 }, { wch: 16 }, { wch: 14 }];
+    emptySheet['!cols'] = [
+      { wch: 6 },
+      { wch: 36 },
+      { wch: 14 },
+      { wch: 36 },
+      { wch: 14 },
+      { wch: 16 },
+      { wch: 32 },
+      { wch: 16 },
+      { wch: 14 },
+      { wch: 15 },
+      { wch: 40 },
+    ];
     return emptySheet;
   }
 
@@ -78,10 +96,12 @@ function buildNumberedTableSheet(XLSX, rows, emptyMessage) {
     { wch: 32 }, // Nombre
     { wch: 16 }, // Estado
     { wch: 14 }, // Hora
+    { wch: 15 }, // Excusa
+    { wch: 40 }, // Motivo Excusa
   ];
   // Activar AutoFilter en el rango de la tabla para filtrar fácilmente en Excel
   worksheet['!autofilter'] = {
-    ref: `A1:I${numbered.length + 1}`,
+    ref: `A1:K${numbered.length + 1}`,
   };
   return worksheet;
 }

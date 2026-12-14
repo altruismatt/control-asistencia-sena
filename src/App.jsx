@@ -3,6 +3,7 @@ import {
   BookOpen,
   Database,
   Eye,
+  FileCheck2,
   FileUp,
   Landmark,
   ListChecks,
@@ -27,7 +28,9 @@ import {
   fetchAprendicesByFicha,
   fetchAsistenciasByFecha,
   fetchCentros,
+  fetchExcusasByAprendicesAndFecha,
   fetchFichasByCentro,
+  fetchPendingExcusasCount,
   getCurrentUserSession,
   signOutUser,
   updateFichaPrograma,
@@ -36,6 +39,7 @@ import {
 import { getCurrentLocalTime, getTodayLocalISO } from './utils/dateUtils.js';
 
 const ImportarFichaView = lazy(() => import('./components/ImportarFichaView.jsx'));
+const ExcusasView = lazy(() => import('./components/ExcusasView.jsx'));
 
 const STORAGE_CENTRO_KEY = 'sena_selected_centro_id';
 const STORAGE_FICHA_KEY = 'sena_selected_ficha';
@@ -43,6 +47,7 @@ const STORAGE_FICHA_KEY = 'sena_selected_ficha';
 const BASE_ADMIN_NAV = [
   { id: 'asistencia', label: 'Asistencia', icon: ListChecks },
   { id: 'cargar', label: 'Cargar Ficha', icon: FileUp },
+  { id: 'excusas', label: 'Excusas', icon: FileCheck2 },
   { id: 'centros', label: 'Centros', icon: Landmark },
 ];
 
@@ -77,6 +82,8 @@ export default function App() {
 
   const [aprendices, setAprendices] = useState([]);
   const [attendanceMap, setAttendanceMap] = useState({});
+  const [excusasMap, setExcusasMap] = useState({});
+  const [pendingExcusasCount, setPendingExcusasCount] = useState(0);
   const [savingMap, setSavingMap] = useState({});
   const [loadingAttendance, setLoadingAttendance] = useState(false);
 
@@ -291,6 +298,7 @@ export default function App() {
       if (!centroId || !ficha || !fecha || !getSupabaseConfig().isConfigured || !isAdminRole) {
         setAprendices([]);
         setAttendanceMap({});
+        setExcusasMap({});
         return;
       }
 
@@ -301,18 +309,22 @@ export default function App() {
 
         if (students.length === 0) {
           setAttendanceMap({});
+          setExcusasMap({});
           return;
         }
 
-        const records = await fetchAsistenciasByFecha(
-          students.map((s) => s.id),
-          fecha
-        );
+        const studentIds = students.map((s) => s.id);
+        const [records, excusasDelDia] = await Promise.all([
+          fetchAsistenciasByFecha(studentIds, fecha),
+          fetchExcusasByAprendicesAndFecha(studentIds, fecha),
+        ]);
+
         const nextMap = {};
         for (const rec of records) {
           nextMap[rec.aprendiz_id] = rec;
         }
         setAttendanceMap(nextMap);
+        setExcusasMap(excusasDelDia);
       } catch (err) {
         notify({
           type: 'error',
@@ -326,17 +338,29 @@ export default function App() {
     [isAdminRole, notify]
   );
 
+  const loadPendingExcusasCount = useCallback(async () => {
+    if (!getSupabaseConfig().isConfigured || !isAdminRole) {
+      setPendingExcusasCount(0);
+      return;
+    }
+    const count = await fetchPendingExcusasCount();
+    setPendingExcusasCount(count);
+  }, [isAdminRole]);
+
   useEffect(() => {
     if (!configState.isConfigured || !isAdminRole) return undefined;
     let active = true;
     const timer = setTimeout(() => {
-      if (active) loadCentros();
+      if (active) {
+        loadCentros();
+        loadPendingExcusasCount();
+      }
     }, 0);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [configState.isConfigured, isAdminRole, loadCentros]);
+  }, [configState.isConfigured, isAdminRole, loadCentros, loadPendingExcusasCount]);
 
   useEffect(() => {
     if (!configState.isConfigured || !isAdminRole || !selectedCentroId) return undefined;
@@ -384,6 +408,7 @@ export default function App() {
       setSelectedFicha('');
       setAprendices([]);
       setAttendanceMap({});
+      setExcusasMap({});
     }
   };
 
@@ -392,6 +417,7 @@ export default function App() {
     if (!nextFicha) {
       setAprendices([]);
       setAttendanceMap({});
+      setExcusasMap({});
     }
   };
 
@@ -654,14 +680,25 @@ export default function App() {
                       setShowGuide(false);
                       setActiveTab(item.id);
                     }}
-                    className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition ${
+                    className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3 text-sm font-semibold transition ${
                       isActive
                         ? 'bg-emerald-700 text-white'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
                     <Icon className="h-4 w-4" strokeWidth={1.75} />
-                    {item.label}
+                    <span>{item.label}</span>
+                    {item.id === 'excusas' && pendingExcusasCount > 0 && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none font-bold tabular-nums ${
+                          isActive
+                            ? 'bg-white text-emerald-800'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {pendingExcusasCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -848,6 +885,7 @@ export default function App() {
                 onSelectDate={setSelectedDate}
                 aprendices={aprendices}
                 attendanceMap={attendanceMap}
+                excusasMap={excusasMap}
                 savingMap={savingMap}
                 loadingData={loadingAttendance || loadingCentros}
                 onMarkStatus={handleMarkStatus}
@@ -855,6 +893,7 @@ export default function App() {
                 onUpdatePrograma={handleUpdatePrograma}
                 onFichaUpdated={handleFichaUpdated}
                 onFichaDeleted={handleFichaDeleted}
+                onOpenExcusas={() => setActiveTab('excusas')}
                 onRefresh={() => loadAttendanceData(selectedCentroId, selectedFicha, selectedDate)}
                 onGoToImport={() => setActiveTab('cargar')}
                 onGoToCentros={() => setActiveTab('centros')}
@@ -880,6 +919,31 @@ export default function App() {
                   notify={notify}
                   isSupabaseReady={configState.isConfigured}
                   onOpenConfig={() => setIsConfigOpen(true)}
+                />
+              </Suspense>
+            )}
+
+            {activeTab === 'excusas' && (
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-slate-200 bg-white">
+                    <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+                  </div>
+                }
+              >
+                <ExcusasView
+                  centros={centros}
+                  selectedCentroId={selectedCentroId}
+                  selectedFicha={selectedFicha}
+                  aprendices={aprendices}
+                  reviewerEmail={userSession.email}
+                  onExcusasChanged={async () => {
+                    await loadPendingExcusasCount();
+                    if (selectedCentroId && selectedFicha && selectedDate) {
+                      await loadAttendanceData(selectedCentroId, selectedFicha, selectedDate);
+                    }
+                  }}
+                  notify={notify}
                 />
               </Suspense>
             )}
@@ -913,8 +977,8 @@ export default function App() {
           className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pt-1.5 backdrop-blur-md md:hidden"
         >
           <div
-            className={`mx-auto grid max-w-md gap-1 ${
-              isSuperadmin ? 'grid-cols-4' : 'grid-cols-3'
+            className={`mx-auto grid max-w-lg gap-1 ${
+              isSuperadmin ? 'grid-cols-5' : 'grid-cols-4'
             }`}
           >
             {navItems.map((item) => {
@@ -928,17 +992,24 @@ export default function App() {
                     setShowGuide(false);
                     setActiveTab(item.id);
                   }}
-                  className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold transition ${
+                  className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                     isActive
                       ? 'bg-emerald-50 text-emerald-800'
                       : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
-                  <Icon
-                    className={`h-5 w-5 ${isActive ? 'text-emerald-700' : ''}`}
-                    strokeWidth={isActive ? 2 : 1.75}
-                  />
-                  <span className="truncate">{item.label}</span>
+                  <div className="relative">
+                    <Icon
+                      className={`h-5 w-5 ${isActive ? 'text-emerald-700' : ''}`}
+                      strokeWidth={isActive ? 2 : 1.75}
+                    />
+                    {item.id === 'excusas' && pendingExcusasCount > 0 && (
+                      <span className="absolute -top-1.5 -right-2.5 flex min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 py-0.5 text-[9px] leading-none font-bold text-white tabular-nums">
+                        {pendingExcusasCount > 99 ? '99+' : pendingExcusasCount}
+                      </span>
+                    )}
+                  </div>
+                  <span className="max-w-full truncate">{item.label}</span>
                 </button>
               );
             })}

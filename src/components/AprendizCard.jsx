@@ -1,5 +1,11 @@
-import { Check, Clock3, Loader2, Undo2, X } from 'lucide-react';
+import { Check, Clock3, FileText, Loader2, Undo2, X } from 'lucide-react';
 import { formatTimeDisplay } from '../utils/dateUtils.js';
+
+const EXCUSA_PILL_STYLE = {
+  Pendiente: 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',
+  Aprobada: 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100',
+  Denegada: 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100',
+};
 
 const STATUS_ACTIONS = [
   {
@@ -46,9 +52,11 @@ const STATUS_DOT = {
 export default function AprendizCard({
   aprendiz,
   attendance,
+  excusa,
   savingStatus,
   onMarkStatus,
   onClearStatus,
+  onOpenExcusas,
 }) {
   const currentStatus = attendance?.estado || null;
   const formattedTime = attendance?.hora_registro
@@ -56,6 +64,7 @@ export default function AprendizCard({
     : null;
   const isBusy = Boolean(savingStatus);
   const badgeStyle = currentStatus ? STATUS_DOT[currentStatus] : null;
+  const excusaPillClass = excusa?.estado ? EXCUSA_PILL_STYLE[excusa.estado] : null;
 
   return (
     <article
@@ -75,9 +84,22 @@ export default function AprendizCard({
           <h3 className="text-[15px] leading-snug font-semibold text-slate-950 sm:text-base">
             {aprendiz.nombre}
           </h3>
-          <p className="mt-0.5 font-mono text-xs font-medium text-slate-500 tabular-nums">
-            Doc. {aprendiz.documento}
-          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2">
+            <p className="font-mono text-xs font-medium text-slate-500 tabular-nums">
+              Doc. {aprendiz.documento}
+            </p>
+            {excusa && excusaPillClass && (
+              <button
+                type="button"
+                onClick={onOpenExcusas}
+                title={excusa.motivo}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${excusaPillClass}`}
+              >
+                <FileText className="h-3 w-3" strokeWidth={1.75} />
+                Excusa: {excusa.estado}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">

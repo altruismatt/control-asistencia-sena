@@ -1,11 +1,54 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Calendar, Eye, Loader2, Search, UserCheck, X } from 'lucide-react';
-import { consultarAsistenciaAprendiz } from '../services/attendanceService.js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  FileText,
+  FileUp,
+  Loader2,
+  Paperclip,
+  Search,
+  Send,
+  ShieldCheck,
+  UserCheck,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  consultarAsistenciaAprendiz,
+  registrarExcusaAprendiz,
+  validateExcusaFile,
+} from '../services/attendanceService.js';
 import {
   formatDateDisplay,
   formatTimeDisplay,
   getTodayLocalISO,
 } from '../utils/dateUtils.js';
+
+const EXCUSA_BADGE = {
+  Pendiente: {
+    box: 'border-amber-200 bg-amber-50 text-amber-900',
+    icon: Clock,
+    label: 'Pendiente de revisión',
+  },
+  Aprobada: {
+    box: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+    icon: CheckCircle2,
+    label: 'Aprobada',
+  },
+  Denegada: {
+    box: 'border-rose-200 bg-rose-50 text-rose-900',
+    icon: XCircle,
+    label: 'Denegada',
+  },
+};
+
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 const STATUS_BADGE = {
   Asistió: {
@@ -41,6 +84,12 @@ export default function AprendizPortalView({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [lastSearchedDoc, setLastSearchedDoc] = useState('');
+
+  const [excusaFecha, setExcusaFecha] = useState(() => getTodayLocalISO());
+  const [excusaMotivo, setExcusaMotivo] = useState('');
+  const [excusaFile, setExcusaFile] = useState(null);
+  const [submittingExcusa, setSubmittingExcusa] = useState(false);
+  const excusaFileInputRef = useRef(null);
 
   const todayISO = getTodayLocalISO();
 
@@ -94,7 +143,64 @@ export default function AprendizPortalView({
 
   const handleConsultar = async (e) => {
     e.preventDefault();
+    setExcusaFecha(fecha);
     await runLookup(documento, fecha);
+  };
+
+  const handleSelectExcusaFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      validateExcusaFile(file);
+      setExcusaFile(file);
+    } catch (err) {
+      setExcusaFile(null);
+      if (excusaFileInputRef.current) excusaFileInputRef.current.value = '';
+      notify({
+        type: 'warning',
+        title: 'Archivo no válido',
+        message: err.message,
+      });
+    }
+  };
+
+  const handleClearExcusaFile = () => {
+    setExcusaFile(null);
+    if (excusaFileInputRef.current) {
+      excusaFileInputRef.current.value = '';
+    }
+  };
+
+  const handleSubmitExcusa = async (e) => {
+    e.preventDefault();
+    if (!result?.encontrado) return;
+
+    setSubmittingExcusa(true);
+    try {
+      const response = await registrarExcusaAprendiz({
+        documento: result.documento,
+        fecha: excusaFecha,
+        motivo: excusaMotivo,
+        file: excusaFile,
+      });
+
+      notify({
+        type: 'success',
+        title: 'Excusa médica enviada',
+        message: response.mensaje,
+      });
+      setExcusaMotivo('');
+      handleClearExcusaFile();
+      await runLookup(result.documento, fecha);
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'No se pudo enviar la excusa',
+        message: err.message,
+      });
+    } finally {
+      setSubmittingExcusa(false);
+    }
   };
 
   const statusMeta = result?.encontrado
@@ -112,13 +218,13 @@ export default function AprendizPortalView({
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
               {userEmail
-                ? `Sesión activa (${userEmail}) · Consulta tu estado sin permisos de edición.`
-                : 'Consulta tu información básica y el estado de asistencia con tu documento.'}
+                ? `Sesión activa (${userEmail}) · Consulta tu asistencia y radica excusas médicas sin modificar registros.`
+                : 'Consulta tu asistencia y radica excusas médicas con soporte para revisión del instructor.'}
             </p>
           </div>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
-            <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Solo lectura
+            <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+            Portal Aprendiz
           </span>
         </div>
 
@@ -326,8 +432,192 @@ export default function AprendizPortalView({
           )}
 
           <p className="text-center text-[11px] text-slate-400">
-            Vista informativa de solo lectura. Para correcciones comunícate con tu instructor.
+            Los registros de asistencia solo pueden ser modificados por un instructor o administrador autorizado.
           </p>
+        </section>
+      )}
+
+      {result && result.encontrado && (
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-bold text-slate-950 sm:text-lg">
+              <FileText className="h-5 w-5 text-emerald-700" strokeWidth={1.75} />
+              Excusa médica o justificación de falta
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
+              Adjunta tu incapacidad o soporte médico (PDF o foto) y explica brevemente el motivo de tu inasistencia para que el instructor la apruebe o deniegue.
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmitExcusa} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-5">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="excusa-fecha-input"
+                    className="text-xs font-semibold tracking-wider text-slate-500 uppercase"
+                  >
+                    Fecha de la novedad
+                  </label>
+                  {excusaFecha !== result.fecha && (
+                    <button
+                      type="button"
+                      onClick={() => setExcusaFecha(result.fecha)}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                    >
+                      Usar fecha consultada
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Calendar
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    strokeWidth={1.75}
+                  />
+                  <input
+                    id="excusa-fecha-input"
+                    type="date"
+                    value={excusaFecha}
+                    onChange={(e) => setExcusaFecha(e.target.value || todayISO)}
+                    required
+                    className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm font-semibold text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                  />
+                </div>
+              </div>
+
+              <div className="sm:col-span-7">
+                <span className="mb-1 block text-xs font-semibold tracking-wider text-slate-500 uppercase">
+                  Soporte médico (PDF o imagen, máx. 5 MB)
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-100">
+                    <FileUp className="h-4 w-4 text-emerald-700" strokeWidth={1.75} />
+                    <span>{excusaFile ? 'Cambiar soporte' : 'Subir excusa médica'}</span>
+                    <input
+                      ref={excusaFileInputRef}
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+                      onChange={handleSelectExcusaFile}
+                      className="sr-only"
+                    />
+                  </label>
+                  {excusaFile && (
+                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-900">
+                      <Paperclip className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <span className="truncate max-w-[160px]">{excusaFile.name}</span>
+                      <span className="shrink-0 text-[11px] opacity-75">
+                        ({formatBytes(excusaFile.size)})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearExcusaFile}
+                        aria-label="Quitar archivo"
+                        className="rounded p-0.5 text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      </button>
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <label
+                  htmlFor="excusa-motivo-input"
+                  className="text-xs font-semibold tracking-wider text-slate-500 uppercase"
+                >
+                  Causa o descripción de la excusa *
+                </label>
+                <span className="text-[11px] text-slate-400 tabular-nums">
+                  {excusaMotivo.length}/1500
+                </span>
+              </div>
+              <textarea
+                id="excusa-motivo-input"
+                rows={3}
+                maxLength={1500}
+                value={excusaMotivo}
+                onChange={(e) => setExcusaMotivo(e.target.value)}
+                placeholder="Ej. Incapacidad médica por cita odontológica de urgencia en EPS o calamidad familiar debidamente soportada..."
+                required
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submittingExcusa}
+              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60 sm:w-auto"
+            >
+              {submittingExcusa ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Enviando excusa...
+                </>
+              ) : (
+                <>
+                  <Send className="h-4 w-4" strokeWidth={1.75} />
+                  Enviar excusa para revisión
+                </>
+              )}
+            </button>
+          </form>
+
+          {/* Historial de excusas radicadas por este aprendiz */}
+          <div>
+            <h4 className="mb-2 text-xs font-semibold tracking-wider text-slate-500 uppercase">
+              Mis excusas radicadas ({Array.isArray(result.excusas) ? result.excusas.length : 0})
+            </h4>
+            {!Array.isArray(result.excusas) || result.excusas.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-xs text-slate-500">
+                Aún no has enviado excusas médicas con este documento.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {result.excusas.map((exc) => {
+                  const meta = EXCUSA_BADGE[exc.estado] || EXCUSA_BADGE.Pendiente;
+                  const StatusIcon = meta.icon;
+                  return (
+                    <article
+                      key={exc.id}
+                      className="rounded-xl border border-slate-200 bg-white p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 sm:text-sm">
+                          Fecha falta: {formatDateDisplay(exc.fecha)}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 text-xs font-semibold ${meta.box}`}
+                        >
+                          <StatusIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          {meta.label}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-slate-700 sm:text-sm">
+                        {exc.motivo}
+                      </p>
+                      {exc.tiene_archivo && (
+                        <p className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">
+                          <Paperclip className="h-3 w-3" strokeWidth={1.75} />
+                          Soporte adjunto: {exc.archivo_nombre || 'Documento médico'}
+                        </p>
+                      )}
+                      {exc.observacion_admin && (
+                        <div className="mt-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                          <span className="font-semibold text-slate-900">
+                            Observación del instructor:
+                          </span>{' '}
+                          {exc.observacion_admin}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </section>
       )}
     </div>

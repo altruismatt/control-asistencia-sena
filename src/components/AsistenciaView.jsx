@@ -28,12 +28,14 @@ export default function AsistenciaView({
   onSelectDate,
   aprendices,
   attendanceMap,
+  excusasMap = {},
   savingMap,
   loadingData,
   onMarkStatus,
   onClearStatus,
   onUpdatePrograma,
   onFichaUpdated,
+  onOpenExcusas,
   onFichaDeleted,
   onRefresh,
   onGoToImport,
@@ -135,6 +137,7 @@ export default function AsistenciaView({
         fecha: selectedDate,
         aprendices,
         attendanceMap,
+        excusasMap,
       };
       let fileName = '';
       if (format === 'xlsx') {
@@ -495,9 +498,11 @@ export default function AsistenciaView({
               key={aprendiz.id}
               aprendiz={aprendiz}
               attendance={attendanceMap[aprendiz.id]}
+              excusa={excusasMap[aprendiz.id]}
               savingStatus={savingMap[aprendiz.id]}
               onMarkStatus={onMarkStatus}
               onClearStatus={onClearStatus}
+              onOpenExcusas={onOpenExcusas}
             />
           ))}
         </div>
