@@ -20,7 +20,6 @@ import {
   createExcusaAdmin,
   deleteExcusa,
   fetchExcusasAdmin,
-  fetchFichasByCentro,
   getExcusaSignedUrl,
   revisarExcusa,
   validateExcusaFile,
@@ -149,8 +148,12 @@ function ExcusaReviewCard({
             <span className="font-mono font-medium text-slate-700 tabular-nums">
               Ficha {excusa.aprendiz?.numero_ficha || '—'}
             </span>
-            <span>·</span>
-            <span>{excusa.aprendiz?.centro_nombre || 'Sin centro'}</span>
+            {excusa.aprendiz?.programa_formativo && (
+              <>
+                <span>·</span>
+                <span className="truncate">{excusa.aprendiz.programa_formativo}</span>
+              </>
+            )}
           </div>
         </div>
 
@@ -328,17 +331,14 @@ function ExcusaReviewCard({
 }
 
 export default function ExcusasView({
-  centros,
-  selectedCentroId,
+  fichas = [],
   selectedFicha,
   aprendices = [],
   reviewerEmail = '',
   onExcusasChanged,
   notify,
 }) {
-  const [filterCentroId, setFilterCentroId] = useState('');
   const [filterFicha, setFilterFicha] = useState('');
-  const [filterFichasList, setFilterFichasList] = useState([]);
   const [filterEstado, setFilterEstado] = useState('Todas');
   const [filterFecha, setFilterFecha] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -366,7 +366,6 @@ export default function ExcusasView({
     setLoading(true);
     try {
       const rows = await fetchExcusasAdmin({
-        centroId: filterCentroId || undefined,
         numeroFicha: filterFicha || undefined,
         fecha: filterFecha || undefined,
       });
@@ -380,7 +379,7 @@ export default function ExcusasView({
     } finally {
       setLoading(false);
     }
-  }, [filterCentroId, filterFicha, filterFecha, notify]);
+  }, [filterFicha, filterFecha, notify]);
 
   useEffect(() => {
     let active = true;
@@ -392,21 +391,6 @@ export default function ExcusasView({
       clearTimeout(timer);
     };
   }, [loadExcusas]);
-
-  const handleFilterCentroChange = async (nextCentro) => {
-    setFilterCentroId(nextCentro);
-    setFilterFicha('');
-    if (!nextCentro) {
-      setFilterFichasList([]);
-      return;
-    }
-    try {
-      const data = await fetchFichasByCentro(nextCentro);
-      setFilterFichasList(data);
-    } catch {
-      setFilterFichasList([]);
-    }
-  };
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -657,9 +641,9 @@ export default function ExcusasView({
           <h3 className="text-sm font-bold text-slate-950 sm:text-base">
             Registrar excusa manualmente
           </h3>
-          {!selectedCentroId || !selectedFicha || aprendices.length === 0 ? (
+          {!selectedFicha || aprendices.length === 0 ? (
             <p className="mt-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-600">
-              Para registrar una excusa desde aquí, selecciona primero un Centro de Formación y una Ficha con aprendices en la pestaña Asistencia. Los aprendices también pueden radicar sus propias excusas directamente desde el Portal Aprendiz.
+              Para registrar una excusa desde aquí, selecciona primero una Ficha con aprendices en la pestaña Asistencia. Los aprendices también pueden radicar sus propias excusas directamente desde el Portal Aprendiz.
             </p>
           ) : (
             <form onSubmit={handleSubmitManual} className="mt-3 space-y-3">
@@ -788,7 +772,7 @@ export default function ExcusasView({
 
       {/* Filtros de búsqueda */}
       <section className="grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 sm:grid-cols-12 sm:p-4">
-        <div className="relative sm:col-span-5">
+        <div className="relative sm:col-span-6">
           <Search
             className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
             strokeWidth={1.75}
@@ -814,38 +798,21 @@ export default function ExcusasView({
 
         <div className="sm:col-span-3">
           <select
-            value={filterCentroId}
-            onChange={(e) => handleFilterCentroChange(e.target.value)}
-            aria-label="Filtrar por centro"
-            className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 outline-none focus:border-emerald-700"
-          >
-            <option value="">Todos los centros</option>
-            {centros.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nombre}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="sm:col-span-2">
-          <select
             value={filterFicha}
             onChange={(e) => setFilterFicha(e.target.value)}
-            disabled={!filterCentroId}
             aria-label="Filtrar por ficha"
-            className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 outline-none focus:border-emerald-700 disabled:bg-slate-50 disabled:text-slate-400"
+            className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 outline-none focus:border-emerald-700"
           >
             <option value="">Todas las fichas</option>
-            {filterFichasList.map((f) => (
+            {fichas.map((f) => (
               <option key={f.numero_ficha} value={f.numero_ficha}>
-                {f.numero_ficha}
+                Ficha {f.numero_ficha}
               </option>
             ))}
           </select>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:col-span-2">
+        <div className="flex items-center gap-1.5 sm:col-span-3">
           <input
             type="date"
             value={filterFecha}

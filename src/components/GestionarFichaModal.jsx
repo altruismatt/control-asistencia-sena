@@ -24,7 +24,6 @@ import {
 import { normalizeSearchText } from '../utils/dateUtils.js';
 
 export default function GestionarFichaModal({
-  centroId,
   numeroFicha,
   programaFormativo,
   aprendices,
@@ -76,7 +75,7 @@ export default function GestionarFichaModal({
 
     setSavingMeta(true);
     try {
-      const updated = await updateFichaInfo(centroId, numeroFicha, {
+      const updated = await updateFichaInfo(numeroFicha, {
         numeroFicha: nextFicha,
         programaFormativo: nextPrograma,
       });
@@ -161,7 +160,6 @@ export default function GestionarFichaModal({
     setAddingAprendiz(true);
     try {
       await upsertAprendices(
-        centroId,
         fichaDraft.trim() || numeroFicha,
         [{ documento: cleanDoc, nombre: cleanName }],
         programaDraft.trim()
@@ -185,7 +183,7 @@ export default function GestionarFichaModal({
   const handleDeleteEntireFicha = async () => {
     setDeletingFicha(true);
     try {
-      const result = await deleteFicha(centroId, numeroFicha);
+      const result = await deleteFicha(numeroFicha);
       notify({
         type: 'info',
         title: `Ficha ${numeroFicha} eliminada`,

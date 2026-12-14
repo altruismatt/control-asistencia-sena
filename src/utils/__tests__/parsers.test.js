@@ -268,7 +268,6 @@ describe('dateUtils & exportReport', () => {
 
   it('genera libro Excel completo con hoja de Faltas y Tarde y reporte exclusivo de novedades', async () => {
     const params = {
-      centroNombre: 'Centro Industrial',
       numeroFicha: '2847192',
       programaFormativo: 'Análisis y Desarrollo de Software',
       fecha: '2026-12-10',
@@ -297,7 +296,7 @@ describe('dateUtils & exportReport', () => {
       'Resumen',
     ]);
     expect(fullWbResult.workbook.Sheets['Asistencia del Día']['!autofilter']).toEqual({
-      ref: 'A1:K4',
+      ref: 'A1:J4',
     });
 
     const novedadesSheetRows = XLSX.utils.sheet_to_json(

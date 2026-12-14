@@ -14,11 +14,10 @@ describe('guideContent role-based documentation', () => {
     expect(ROLE_LABELS.aprendiz.restrictions.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('muestra al Administrador los 6 módulos operativos pero excluye la gestión de Permisos', () => {
+  it('muestra al Administrador los 5 módulos operativos pero excluye la gestión de Permisos', () => {
     const sections = buildSectionsForRole('administrador');
     const ids = sections.map((s) => s.id);
     expect(ids).toEqual([
-      'centros',
       'cargar-ficha',
       'tomar-asistencia',
       'editar-borrar-ficha',
@@ -34,7 +33,7 @@ describe('guideContent role-based documentation', () => {
     expect(ids).toContain('excusas-admin');
     expect(ids).toContain('permisos-superadmin');
     expect(ids).toContain('seguridad-bd');
-    expect(sections).toHaveLength(8);
+    expect(sections).toHaveLength(7);
   });
 
   it('muestra al Visitante la explicación de inicio de sesión por roles y consulta rápida', () => {

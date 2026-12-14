@@ -184,7 +184,7 @@ export async function testSupabaseConnection(overrideUrl, overrideKey) {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const tables = ['centros_formacion', 'aprendices', 'asistencias', 'perfiles_usuarios'];
+  const tables = ['aprendices', 'asistencias', 'perfiles_usuarios'];
   const status = {};
 
   for (const table of tables) {

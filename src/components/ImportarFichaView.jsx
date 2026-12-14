@@ -13,7 +13,7 @@ import {
   Upload,
   UserPlus,
 } from 'lucide-react';
-import { createCentro, upsertAprendices } from '../services/attendanceService.js';
+import { upsertAprendices } from '../services/attendanceService.js';
 import {
   cleanDocumento,
   createPreviewRow,
@@ -30,11 +30,7 @@ import {
 } from '../utils/documentParser.js';
 
 export default function ImportarFichaView({
-  centros,
-  selectedCentroId,
-  onSelectCentro,
   fichas,
-  onCentroCreated,
   onImportCompleted,
   notify,
   isSupabaseReady,
@@ -52,11 +48,6 @@ export default function ImportarFichaView({
   // Estado pegado rápido
   const [pasteText, setPasteText] = useState('');
 
-  // Estado creación rápida de Centro
-  const [showNewCentro, setShowNewCentro] = useState(false);
-  const [newCentroName, setNewCentroName] = useState('');
-  const [creatingCentro, setCreatingCentro] = useState(false);
-
   // Estado aprendiz manual individual
   const [manualDoc, setManualDoc] = useState('');
   const [manualNombre, setManualNombre] = useState('');
@@ -71,28 +62,6 @@ export default function ImportarFichaView({
     () => evaluatedRows.filter((r) => r.isDuplicate).length,
     [evaluatedRows]
   );
-
-  const handleQuickCreateCentro = async (e) => {
-    e.preventDefault();
-    if (!newCentroName.trim()) return;
-    setCreatingCentro(true);
-    try {
-      const created = await createCentro(newCentroName);
-      onCentroCreated(created);
-      onSelectCentro(String(created.id));
-      setNewCentroName('');
-      setShowNewCentro(false);
-      notify({
-        type: 'success',
-        title: 'Centro creado',
-        message: `"${created.nombre}" quedó seleccionado.`,
-      });
-    } catch (err) {
-      notify({ type: 'error', title: 'Error al crear centro', message: err.message });
-    } finally {
-      setCreatingCentro(false);
-    }
-  };
 
   const handleDocumentUpload = async (file) => {
     if (!file) return;
@@ -241,10 +210,6 @@ export default function ImportarFichaView({
     const doc = cleanDocumento(manualDoc);
     const nombre = formatNombre(manualNombre);
 
-    if (!selectedCentroId) {
-      notify({ type: 'warning', title: 'Falta Centro', message: 'Selecciona primero un Centro de Formación.' });
-      return;
-    }
     if (!numeroFicha.trim()) {
       notify({ type: 'warning', title: 'Falta Ficha', message: 'Escribe el número de Ficha.' });
       return;
@@ -261,7 +226,6 @@ export default function ImportarFichaView({
     setSavingSingle(true);
     try {
       await upsertAprendices(
-        selectedCentroId,
         numeroFicha.trim(),
         [{ documento: doc, nombre }],
         programaFormativo.trim()
@@ -273,7 +237,7 @@ export default function ImportarFichaView({
         title: 'Aprendiz guardado',
         message: `${nombre} fue registrado en la ficha ${numeroFicha.trim()}.`,
       });
-      onImportCompleted({ centroId: selectedCentroId, ficha: numeroFicha.trim() });
+      onImportCompleted({ ficha: numeroFicha.trim() });
     } catch (err) {
       notify({ type: 'error', title: 'Error al guardar', message: err.message });
     } finally {
@@ -314,10 +278,6 @@ export default function ImportarFichaView({
       onOpenConfig();
       return;
     }
-    if (!selectedCentroId) {
-      notify({ type: 'warning', title: 'Falta Centro', message: 'Selecciona un Centro de Formación.' });
-      return;
-    }
     if (!numeroFicha.trim()) {
       notify({ type: 'warning', title: 'Falta Ficha', message: 'Ingresa el número de Ficha.' });
       return;
@@ -338,7 +298,6 @@ export default function ImportarFichaView({
         nombre: formatNombre(row.nombre),
       }));
       const saved = await upsertAprendices(
-        selectedCentroId,
         numeroFicha.trim(),
         formattedPayload,
         programaFormativo.trim()
@@ -349,7 +308,7 @@ export default function ImportarFichaView({
         title: 'Ficha guardada en Supabase',
         message: `Se registraron/actualizaron ${saved.length} aprendices en la ficha ${numeroFicha.trim()}.`,
       });
-      onImportCompleted({ centroId: selectedCentroId, ficha: numeroFicha.trim() });
+      onImportCompleted({ ficha: numeroFicha.trim() });
     } catch (err) {
       notify({ type: 'error', title: 'Error al guardar en Supabase', message: err.message });
     } finally {
@@ -359,7 +318,7 @@ export default function ImportarFichaView({
 
   return (
     <div className="space-y-4">
-      {/* Paso 1: Centro, Ficha y Programa */}
+      {/* Paso 1: Ficha y Programa */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
         <div className="mb-4 flex items-start justify-between gap-2">
           <div>
@@ -374,59 +333,10 @@ export default function ImportarFichaView({
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {/* Selector Centro */}
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <label htmlFor="import-centro-select" className="text-sm font-semibold text-slate-800">
-                1. Centro de Formación
-              </label>
-              <button
-                type="button"
-                onClick={() => setShowNewCentro((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
-              >
-                <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-                Nuevo centro
-              </button>
-            </div>
-            <select
-              id="import-centro-select"
-              value={selectedCentroId}
-              onChange={(e) => onSelectCentro(e.target.value)}
-              className="min-h-[46px] w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
-            >
-              <option value="">Selecciona un Centro de Formación...</option>
-              {centros.map((centro) => (
-                <option key={centro.id} value={String(centro.id)}>
-                  {centro.nombre}
-                </option>
-              ))}
-            </select>
-
-            {showNewCentro && (
-              <form onSubmit={handleQuickCreateCentro} className="mt-2 flex gap-2">
-                <input
-                  type="text"
-                  value={newCentroName}
-                  onChange={(e) => setNewCentroName(e.target.value)}
-                  placeholder="Ej. Centro de Gestión Industrial"
-                  className="min-h-[40px] flex-1 rounded-lg border border-emerald-400 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-700"
-                />
-                <button
-                  type="submit"
-                  disabled={creatingCentro}
-                  className="min-h-[40px] rounded-lg bg-emerald-700 px-3.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-                >
-                  {creatingCentro ? 'Creando...' : 'Crear'}
-                </button>
-              </form>
-            )}
-          </div>
-
           {/* Número de Ficha */}
           <div>
             <label htmlFor="import-ficha-input" className="mb-1.5 block text-sm font-semibold text-slate-800">
-              2. Número de Ficha
+              1. Número de Ficha
             </label>
             <input
               id="import-ficha-input"
@@ -439,7 +349,7 @@ export default function ImportarFichaView({
             />
             {fichas.length > 0 && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-slate-500">Fichas del centro:</span>
+                <span className="text-[11px] font-medium text-slate-500">Fichas cargadas:</span>
                 {fichas.slice(0, 6).map((f) => (
                   <button
                     key={f.numero_ficha}
@@ -464,12 +374,12 @@ export default function ImportarFichaView({
           </div>
 
           {/* Nombre del Programa Formativo */}
-          <div className="md:col-span-2">
+          <div>
             <label
               htmlFor="import-programa-input"
               className="mb-1.5 block text-sm font-semibold text-slate-800"
             >
-              3. Nombre del Programa Formativo
+              2. Nombre del Programa Formativo
             </label>
             <input
               id="import-programa-input"

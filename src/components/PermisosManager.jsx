@@ -24,7 +24,7 @@ const ROLE_META = {
   administrador: {
     label: 'Administrador',
     badge: 'border-emerald-200 bg-emerald-50 text-emerald-900',
-    desc: 'Centros, fichas y asistencia',
+    desc: 'Fichas, asistencia y excusas',
   },
   aprendiz: {
     label: 'Aprendiz',

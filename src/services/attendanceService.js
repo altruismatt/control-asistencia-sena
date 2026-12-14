@@ -13,9 +13,6 @@ function requireClient() {
 function mapSupabaseError(error, fallbackMessage) {
   if (!error) return new Error(fallbackMessage);
   if (error.code === '23505') {
-    if (String(error.message).includes('centros_formacion')) {
-      return new Error('Ya existe un Centro de Formación con ese nombre.');
-    }
     if (String(error.message).includes('documento')) {
       return new Error('Ya existe un aprendiz con ese número de documento.');
     }
@@ -37,72 +34,32 @@ function mapSupabaseError(error, fallbackMessage) {
   return new Error(error.message || fallbackMessage);
 }
 
-/**
- * Obtiene todos los Centros de Formación ordenados alfabéticamente.
- */
-export async function fetchCentros() {
-  const supabase = requireClient();
-  const { data, error } = await supabase
+async function resolveFallbackCentroId(supabase) {
+  const { data: existing } = await supabase
     .from('centros_formacion')
-    .select('id, nombre, creado_en')
-    .order('nombre', { ascending: true });
+    .select('id')
+    .order('id', { ascending: true })
+    .limit(1);
 
-  if (error) throw mapSupabaseError(error, 'Error al cargar los Centros de Formación.');
-  return data ?? [];
-}
+  if (existing && existing.length > 0) {
+    return existing[0].id;
+  }
 
-/**
- * Crea un nuevo Centro de Formación.
- */
-export async function createCentro(nombre) {
-  const supabase = requireClient();
-  const cleanName = String(nombre ?? '').trim();
-  if (!cleanName) throw new Error('Escribe el nombre del Centro de Formación.');
-
-  const { data, error } = await supabase
+  const { data: created, error } = await supabase
     .from('centros_formacion')
-    .insert({ nombre: cleanName })
-    .select('id, nombre, creado_en')
+    .insert({ nombre: 'General' })
+    .select('id')
     .single();
 
-  if (error) throw mapSupabaseError(error, 'Error al crear el Centro de Formación.');
-  return data;
+  if (error || !created) return null;
+  return created.id;
 }
 
 /**
- * Actualiza el nombre de un Centro de Formación.
+ * Obtiene todas las fichas únicas registradas con su programa formativo y total de aprendices.
+ * Usa paginación para soportar listados con más de 1,000 aprendices.
  */
-export async function updateCentro(id, nombre) {
-  const supabase = requireClient();
-  const cleanName = String(nombre ?? '').trim();
-  if (!cleanName) throw new Error('El nombre del centro no puede estar vacío.');
-
-  const { data, error } = await supabase
-    .from('centros_formacion')
-    .update({ nombre: cleanName })
-    .eq('id', id)
-    .select('id, nombre, creado_en')
-    .single();
-
-  if (error) throw mapSupabaseError(error, 'Error al actualizar el Centro de Formación.');
-  return data;
-}
-
-/**
- * Elimina un Centro de Formación si no tiene aprendices asociados.
- */
-export async function deleteCentro(id) {
-  const supabase = requireClient();
-  const { error } = await supabase.from('centros_formacion').delete().eq('id', id);
-  if (error) throw mapSupabaseError(error, 'Error al eliminar el Centro de Formación.');
-}
-
-/**
- * Obtiene las fichas únicas pertenecientes a un Centro de Formación con su programa formativo y total de aprendices.
- * Usa paginación para soportar centros con más de 1,000 aprendices.
- */
-export async function fetchFichasByCentro(centroId) {
-  if (!centroId) return [];
+export async function fetchFichas() {
   const supabase = requireClient();
 
   const pageSize = 1000;
@@ -113,10 +70,9 @@ export async function fetchFichasByCentro(centroId) {
     const { data, error } = await supabase
       .from('aprendices')
       .select('numero_ficha, programa_formativo')
-      .eq('centro_id', centroId)
       .range(from, from + pageSize - 1);
 
-    if (error) throw mapSupabaseError(error, 'Error al consultar las fichas del centro.');
+    if (error) throw mapSupabaseError(error, 'Error al consultar las fichas.');
 
     const rows = data ?? [];
     for (const row of rows) {
@@ -148,16 +104,15 @@ export async function fetchFichasByCentro(centroId) {
 }
 
 /**
- * Lista todos los aprendices de un Centro y Ficha específicos.
+ * Lista todos los aprendices de una Ficha específica.
  */
-export async function fetchAprendicesByFicha(centroId, numeroFicha) {
-  if (!centroId || !numeroFicha) return [];
+export async function fetchAprendicesByFicha(numeroFicha) {
+  if (!numeroFicha) return [];
   const supabase = requireClient();
 
   const { data, error } = await supabase
     .from('aprendices')
-    .select('id, centro_id, numero_ficha, programa_formativo, documento, nombre, creado_en')
-    .eq('centro_id', centroId)
+    .select('id, numero_ficha, programa_formativo, documento, nombre, creado_en')
     .eq('numero_ficha', String(numeroFicha).trim())
     .order('nombre', { ascending: true });
 
@@ -168,12 +123,11 @@ export async function fetchAprendicesByFicha(centroId, numeroFicha) {
 /**
  * Guarda o actualiza masivamente aprendices en Supabase usando upsert por documento.
  */
-export async function upsertAprendices(centroId, numeroFicha, aprendices, programaFormativo = '') {
+export async function upsertAprendices(numeroFicha, aprendices, programaFormativo = '') {
   const supabase = requireClient();
   const cleanFicha = String(numeroFicha ?? '').trim();
   const cleanPrograma = String(programaFormativo ?? '').trim();
 
-  if (!centroId) throw new Error('Selecciona un Centro de Formación.');
   if (!cleanFicha) throw new Error('Ingresa el número de Ficha.');
 
   const uniqueMap = new Map();
@@ -182,7 +136,6 @@ export async function upsertAprendices(centroId, numeroFicha, aprendices, progra
     const nombre = String(item.nombre ?? '').trim();
     if (!doc || !nombre) continue;
     const record = {
-      centro_id: Number(centroId),
       numero_ficha: cleanFicha,
       documento: doc,
       nombre,
@@ -200,13 +153,30 @@ export async function upsertAprendices(centroId, numeroFicha, aprendices, progra
 
   const chunkSize = 200;
   const saved = [];
+  let fallbackCentroId = null;
 
   for (let i = 0; i < payload.length; i += chunkSize) {
-    const batch = payload.slice(i, i + chunkSize);
-    const { data, error } = await supabase
+    const batch = payload.slice(i, i + chunkSize).map((item) =>
+      fallbackCentroId ? { ...item, centro_id: fallbackCentroId } : item
+    );
+
+    let { data, error } = await supabase
       .from('aprendices')
       .upsert(batch, { onConflict: 'documento' })
-      .select('id, centro_id, numero_ficha, programa_formativo, documento, nombre, creado_en');
+      .select('id, numero_ficha, programa_formativo, documento, nombre, creado_en');
+
+    if (error?.code === '23502' && String(error.message).includes('centro_id') && !fallbackCentroId) {
+      fallbackCentroId = await resolveFallbackCentroId(supabase);
+      if (fallbackCentroId) {
+        const retryBatch = batch.map((item) => ({ ...item, centro_id: fallbackCentroId }));
+        const retryRes = await supabase
+          .from('aprendices')
+          .upsert(retryBatch, { onConflict: 'documento' })
+          .select('id, numero_ficha, programa_formativo, documento, nombre, creado_en');
+        data = retryRes.data;
+        error = retryRes.error;
+      }
+    }
 
     if (error) throw mapSupabaseError(error, 'Error al guardar la lista de aprendices.');
     if (data) saved.push(...data);
@@ -218,14 +188,14 @@ export async function upsertAprendices(centroId, numeroFicha, aprendices, progra
 /**
  * Actualiza el nombre del Programa Formativo y/o el número de Ficha para todos sus aprendices.
  */
-export async function updateFichaInfo(centroId, currentFicha, { numeroFicha, programaFormativo }) {
+export async function updateFichaInfo(currentFicha, { numeroFicha, programaFormativo }) {
   const supabase = requireClient();
   const oldFicha = String(currentFicha ?? '').trim();
   const nextFicha = String(numeroFicha ?? oldFicha).trim();
   const cleanPrograma = String(programaFormativo ?? '').trim();
 
-  if (!centroId || !oldFicha || !nextFicha) {
-    throw new Error('Selecciona un Centro y un número de Ficha válido.');
+  if (!oldFicha || !nextFicha) {
+    throw new Error('Selecciona un número de Ficha válido.');
   }
 
   const { error } = await supabase
@@ -234,7 +204,6 @@ export async function updateFichaInfo(centroId, currentFicha, { numeroFicha, pro
       numero_ficha: nextFicha,
       programa_formativo: cleanPrograma || null,
     })
-    .eq('centro_id', Number(centroId))
     .eq('numero_ficha', oldFicha);
 
   if (error) throw mapSupabaseError(error, 'Error al actualizar los datos de la ficha.');
@@ -260,7 +229,7 @@ export async function updateAprendiz(aprendizId, { documento, nombre }) {
     .from('aprendices')
     .update({ documento: cleanDoc, nombre: cleanNombre })
     .eq('id', aprendizId)
-    .select('id, centro_id, numero_ficha, programa_formativo, documento, nombre, creado_en')
+    .select('id, numero_ficha, programa_formativo, documento, nombre, creado_en')
     .single();
 
   if (error) throw mapSupabaseError(error, 'Error al actualizar el aprendiz.');
@@ -268,10 +237,10 @@ export async function updateAprendiz(aprendizId, { documento, nombre }) {
 }
 
 /**
- * Actualiza el nombre del Programa Formativo para todos los aprendices de una Ficha en un Centro.
+ * Actualiza el nombre del Programa Formativo para todos los aprendices de una Ficha.
  */
-export async function updateFichaPrograma(centroId, numeroFicha, programaFormativo) {
-  const result = await updateFichaInfo(centroId, numeroFicha, {
+export async function updateFichaPrograma(numeroFicha, programaFormativo) {
+  const result = await updateFichaInfo(numeroFicha, {
     numeroFicha,
     programaFormativo,
   });
@@ -294,20 +263,19 @@ export async function deleteAprendiz(aprendizId) {
 }
 
 /**
- * Elimina por completo una ficha de un centro (todos sus aprendices y sus asistencias).
+ * Elimina por completo una ficha (todos sus aprendices y sus asistencias).
  */
-export async function deleteFicha(centroId, numeroFicha) {
+export async function deleteFicha(numeroFicha) {
   const supabase = requireClient();
   const cleanFicha = String(numeroFicha ?? '').trim();
 
-  if (!centroId || !cleanFicha) {
-    throw new Error('Selecciona un Centro y una Ficha válidos.');
+  if (!cleanFicha) {
+    throw new Error('Selecciona una Ficha válida.');
   }
 
   const { data: students, error: fetchError } = await supabase
     .from('aprendices')
     .select('id')
-    .eq('centro_id', Number(centroId))
     .eq('numero_ficha', cleanFicha);
 
   if (fetchError) throw mapSupabaseError(fetchError, 'Error al consultar la ficha a eliminar.');
@@ -328,7 +296,6 @@ export async function deleteFicha(centroId, numeroFicha) {
   const { error: deleteError } = await supabase
     .from('aprendices')
     .delete()
-    .eq('centro_id', Number(centroId))
     .eq('numero_ficha', cleanFicha);
 
   if (deleteError) throw mapSupabaseError(deleteError, 'Error al eliminar la ficha.');
@@ -928,19 +895,16 @@ export async function createExcusaAdmin({
 /**
  * Lista las excusas médicas con filtros para el panel Administrador / Superadmin.
  */
-export async function fetchExcusasAdmin({ centroId, numeroFicha, fecha, estado } = {}) {
+export async function fetchExcusasAdmin({ numeroFicha, fecha, estado } = {}) {
   const supabase = requireClient();
   let query = supabase
     .from('excusas')
     .select(
-      'id, aprendiz_id, fecha, motivo, estado, archivo_path, archivo_nombre, archivo_mime, archivo_size, observacion_admin, revisado_por, revisado_en, creado_en, aprendices!inner(id, centro_id, numero_ficha, programa_formativo, documento, nombre, centros_formacion(id, nombre))'
+      'id, aprendiz_id, fecha, motivo, estado, archivo_path, archivo_nombre, archivo_mime, archivo_size, observacion_admin, revisado_por, revisado_en, creado_en, aprendices!inner(id, numero_ficha, programa_formativo, documento, nombre)'
     )
     .order('creado_en', { ascending: false })
     .limit(200);
 
-  if (centroId) {
-    query = query.eq('aprendices.centro_id', Number(centroId));
-  }
   if (numeroFicha) {
     query = query.eq('aprendices.numero_ficha', String(numeroFicha));
   }
@@ -959,12 +923,10 @@ export async function fetchExcusasAdmin({ centroId, numeroFicha, fecha, estado }
     aprendiz: row.aprendices
       ? {
           id: row.aprendices.id,
-          centro_id: row.aprendices.centro_id,
           numero_ficha: row.aprendices.numero_ficha,
           programa_formativo: row.aprendices.programa_formativo || '',
           documento: row.aprendices.documento,
           nombre: row.aprendices.nombre,
-          centro_nombre: row.aprendices.centros_formacion?.nombre || 'Sin centro',
         }
       : null,
   }));

@@ -380,13 +380,7 @@ export default function AprendizPortalView({
                 {result.numero_ficha}
               </p>
             </div>
-            <div>
-              <span className="block text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                Centro de Formación
-              </span>
-              <p className="text-sm font-medium text-slate-900">{result.centro_nombre}</p>
-            </div>
-            <div>
+            <div className="sm:col-span-2">
               <span className="block text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                 Programa Formativo
               </span>

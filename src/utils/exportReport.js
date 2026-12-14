@@ -11,7 +11,6 @@ function sanitizeFilenamePart(value) {
  * Construye las filas normalizadas para exportación Excel o CSV.
  */
 export function buildReportRows({
-  centroNombre,
   numeroFicha,
   programaFormativo,
   fecha,
@@ -23,7 +22,6 @@ export function buildReportRows({
     const record = attendanceMap[aprendiz.id];
     const excusa = excusasMap[aprendiz.id];
     return {
-      'Centro de Formación': centroNombre || 'Sin centro',
       Ficha: numeroFicha || aprendiz.numero_ficha || '',
       'Programa Formativo': programaFormativo || aprendiz.programa_formativo || 'Sin definir',
       Fecha: fecha,
@@ -51,7 +49,6 @@ function buildNumberedTableSheet(XLSX, rows, emptyMessage) {
     const emptySheet = XLSX.utils.aoa_to_sheet([
       [
         '#',
-        'Centro de Formación',
         'Ficha',
         'Programa Formativo',
         'Fecha',
@@ -62,11 +59,10 @@ function buildNumberedTableSheet(XLSX, rows, emptyMessage) {
         'Excusa',
         'Motivo Excusa',
       ],
-      ['', emptyMessage, '', '', '', '', '', '', '', '', ''],
+      ['', emptyMessage, '', '', '', '', '', '', '', ''],
     ]);
     emptySheet['!cols'] = [
       { wch: 6 },
-      { wch: 36 },
       { wch: 14 },
       { wch: 36 },
       { wch: 14 },
@@ -88,7 +84,6 @@ function buildNumberedTableSheet(XLSX, rows, emptyMessage) {
   const worksheet = XLSX.utils.json_to_sheet(numbered);
   worksheet['!cols'] = [
     { wch: 6 },  // #
-    { wch: 32 }, // Centro de Formación
     { wch: 14 }, // Ficha
     { wch: 38 }, // Programa Formativo
     { wch: 14 }, // Fecha
@@ -101,7 +96,7 @@ function buildNumberedTableSheet(XLSX, rows, emptyMessage) {
   ];
   // Activar AutoFilter en el rango de la tabla para filtrar fácilmente en Excel
   worksheet['!autofilter'] = {
-    ref: `A1:K${numbered.length + 1}`,
+    ref: `A1:J${numbered.length + 1}`,
   };
   return worksheet;
 }
@@ -158,7 +153,6 @@ export async function buildAsistenciaWorkbook(params, options = {}) {
 
   const summarySheet = XLSX.utils.aoa_to_sheet([
     ['Reporte de Asistencia - SENA', ''],
-    ['Centro de Formación', params.centroNombre || 'Sin centro'],
     ['Ficha', params.numeroFicha || ''],
     ['Programa Formativo', params.programaFormativo || 'Sin definir'],
     ['Fecha', params.fecha],
@@ -212,7 +206,6 @@ export function exportAsistenciaCsv(params, options = {}) {
   }
 
   const headers = [
-    'Centro de Formación',
     'Ficha',
     'Programa Formativo',
     'Fecha',
@@ -220,6 +213,8 @@ export function exportAsistenciaCsv(params, options = {}) {
     'Nombre',
     'Estado',
     'Hora',
+    'Excusa',
+    'Motivo Excusa',
   ];
 
   const lines = [

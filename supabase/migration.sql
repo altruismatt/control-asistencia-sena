@@ -3,7 +3,7 @@
 -- ============================================================================
 -- Roles soportados en public.perfiles_usuarios:
 --   * 'superadmin'    : Acceso total + puede asignar, cambiar y revocar permisos.
---   * 'administrador' : Gestiona centros, fichas, aprendices y asistencias.
+--   * 'administrador' : Gestiona fichas, aprendices, asistencias y excusas.
 --   * 'aprendiz'      : Solo lectura básica (sin permisos de modificación).
 -- ============================================================================
 
@@ -53,28 +53,8 @@ BEGIN
   END IF;
 END $$;
 
-DO $$
-DECLARE
-  v_default_centro_id int8;
-BEGIN
-  IF EXISTS (SELECT 1 FROM public.aprendices WHERE centro_id IS NULL) THEN
-    INSERT INTO public.centros_formacion (nombre)
-    VALUES ('Centro Principal (Migrado)')
-    ON CONFLICT (nombre) DO NOTHING;
-
-    SELECT id INTO v_default_centro_id
-    FROM public.centros_formacion
-    WHERE nombre = 'Centro Principal (Migrado)'
-    LIMIT 1;
-
-    UPDATE public.aprendices
-    SET centro_id = v_default_centro_id
-    WHERE centro_id IS NULL;
-  END IF;
-END $$;
-
 ALTER TABLE public.aprendices
-  ALTER COLUMN centro_id SET NOT NULL;
+  ALTER COLUMN centro_id DROP NOT NULL;
 
 DO $$
 BEGIN
@@ -324,10 +304,10 @@ BEGIN
     a.nombre,
     a.numero_ficha,
     a.programa_formativo,
-    c.nombre AS centro_nombre
+    coalesce(c.nombre, '') AS centro_nombre
   INTO v_aprendiz
   FROM public.aprendices a
-  JOIN public.centros_formacion c ON c.id = a.centro_id
+  LEFT JOIN public.centros_formacion c ON c.id = a.centro_id
   WHERE a.documento = v_doc
   LIMIT 1;
 

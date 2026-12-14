@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Check,
-  Landmark,
   Loader2,
   Pencil,
   RefreshCw,
@@ -18,9 +17,6 @@ import GestionarFichaModal from './GestionarFichaModal.jsx';
 import StatsAndExportBar from './StatsAndExportBar.jsx';
 
 export default function AsistenciaView({
-  centros,
-  selectedCentroId,
-  onSelectCentro,
   fichas,
   selectedFicha,
   onSelectFicha,
@@ -39,7 +35,6 @@ export default function AsistenciaView({
   onFichaDeleted,
   onRefresh,
   onGoToImport,
-  onGoToCentros,
   notify,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -51,10 +46,6 @@ export default function AsistenciaView({
   const searchInputRef = useRef(null);
 
   const todayISO = getTodayLocalISO();
-  const activeCentro = useMemo(
-    () => centros.find((c) => String(c.id) === selectedCentroId) || null,
-    [centros, selectedCentroId]
-  );
 
   const activeFichaMeta = useMemo(
     () => fichas.find((f) => f.numero_ficha === selectedFicha) || null,
@@ -117,7 +108,7 @@ export default function AsistenciaView({
 
   const handleSavePrograma = async (e) => {
     e.preventDefault();
-    if (!selectedCentroId || !selectedFicha) return;
+    if (!selectedFicha) return;
     setSavingPrograma(true);
     try {
       await onUpdatePrograma(programaDraft.trim());
@@ -131,7 +122,6 @@ export default function AsistenciaView({
     if (!selectedFicha || aprendices.length === 0) return;
     try {
       const params = {
-        centroNombre: activeCentro?.nombre || 'Sin centro',
         numeroFicha: selectedFicha,
         programaFormativo: activePrograma || 'Sin definir',
         fecha: selectedDate,
@@ -163,38 +153,11 @@ export default function AsistenciaView({
 
   return (
     <div className="space-y-3.5">
-      {/* Filtros superiores: Centro, Ficha, Fecha y Programa Formativo */}
+      {/* Filtros superiores: Ficha, Fecha y Programa Formativo */}
       <section className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
         <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
-          {/* Selector Centro */}
-          <div className="md:col-span-4">
-            <label
-              htmlFor="filter-centro"
-              className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
-            >
-              Centro de Formación
-            </label>
-            <select
-              id="filter-centro"
-              value={selectedCentroId}
-              onChange={(e) => {
-                onSelectCentro(e.target.value);
-                setStatusFilter('Todos');
-                setEditingPrograma(false);
-              }}
-              className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
-            >
-              <option value="">Selecciona un Centro...</option>
-              {centros.map((c) => (
-                <option key={c.id} value={String(c.id)}>
-                  {c.nombre}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Selector Ficha (filtrado por Centro) */}
-          <div className="md:col-span-4">
+          {/* Selector Ficha */}
+          <div className="md:col-span-6">
             <label
               htmlFor="filter-ficha"
               className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
@@ -204,7 +167,7 @@ export default function AsistenciaView({
             <select
               id="filter-ficha"
               value={selectedFicha}
-              disabled={!selectedCentroId || fichas.length === 0}
+              disabled={fichas.length === 0}
               onChange={(e) => {
                 onSelectFicha(e.target.value);
                 setStatusFilter('Todos');
@@ -213,11 +176,7 @@ export default function AsistenciaView({
               className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20 disabled:bg-slate-100 disabled:text-slate-400"
             >
               <option value="">
-                {!selectedCentroId
-                  ? 'Elige un centro...'
-                  : fichas.length === 0
-                    ? 'Sin fichas cargadas'
-                    : 'Selecciona Ficha...'}
+                {fichas.length === 0 ? 'Sin fichas cargadas' : 'Selecciona Ficha...'}
               </option>
               {fichas.map((f) => (
                 <option key={f.numero_ficha} value={f.numero_ficha}>
@@ -229,7 +188,7 @@ export default function AsistenciaView({
           </div>
 
           {/* Selector Fecha + Actualizar */}
-          <div className="md:col-span-4">
+          <div className="md:col-span-6">
             <div className="mb-1 flex items-center justify-between">
               <label
                 htmlFor="filter-fecha"
@@ -406,35 +365,14 @@ export default function AsistenciaView({
       )}
 
       {/* Contenido principal: Lista de tarjetas o estados vacíos */}
-      {!selectedCentroId ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700">
-            <Landmark className="h-5 w-5" strokeWidth={1.75} />
-          </div>
-          <h3 className="mt-3 text-base font-semibold text-slate-900">
-            {centros.length === 0
-              ? 'Primero crea un Centro de Formación'
-              : 'Selecciona un Centro de Formación'}
-          </h3>
-          <p className="mt-1 text-sm text-slate-500">
-            Las fichas de aprendices se organizan y filtran según el centro seleccionado.
-          </p>
-          <button
-            type="button"
-            onClick={onGoToCentros}
-            className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-emerald-700 px-5 text-sm font-semibold text-white hover:bg-emerald-800"
-          >
-            Ir a Centros de Formación
-          </button>
-        </div>
-      ) : !selectedFicha ? (
+      {!selectedFicha ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700">
             <Upload className="h-5 w-5" strokeWidth={1.75} />
           </div>
           <h3 className="mt-3 text-base font-semibold text-slate-900">
             {fichas.length === 0
-              ? 'Este centro aún no tiene fichas cargadas'
+              ? 'Aún no hay fichas cargadas'
               : 'Selecciona una Ficha para tomar asistencia'}
           </h3>
           <p className="mt-1 text-sm text-slate-500">
@@ -508,9 +446,8 @@ export default function AsistenciaView({
         </div>
       )}
 
-      {isManageFichaOpen && selectedCentroId && selectedFicha && (
+      {isManageFichaOpen && selectedFicha && (
         <GestionarFichaModal
-          centroId={selectedCentroId}
           numeroFicha={selectedFicha}
           programaFormativo={activePrograma}
           aprendices={aprendices}

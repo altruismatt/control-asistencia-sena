@@ -5,7 +5,6 @@ import {
   Eye,
   FileCheck2,
   FileUp,
-  Landmark,
   ListChecks,
   Loader2,
   Lock,
@@ -17,7 +16,6 @@ import AprendizPortalView from './components/AprendizPortalView.jsx';
 import AsistenciaView from './components/AsistenciaView.jsx';
 import AuthLoginView from './components/AuthLoginView.jsx';
 import BrandMark from './components/BrandMark.jsx';
-import CentrosManager from './components/CentrosManager.jsx';
 import GuiaUsuarioView from './components/GuiaUsuarioView.jsx';
 import PermisosManager from './components/PermisosManager.jsx';
 import ResetPasswordView from './components/ResetPasswordView.jsx';
@@ -28,9 +26,8 @@ import {
   deleteAsistencia,
   fetchAprendicesByFicha,
   fetchAsistenciasByFecha,
-  fetchCentros,
   fetchExcusasByAprendicesAndFecha,
-  fetchFichasByCentro,
+  fetchFichas,
   fetchPendingExcusasCount,
   getCurrentUserSession,
   signOutUser,
@@ -43,14 +40,12 @@ import { getCurrentLocalTime, getTodayLocalISO } from './utils/dateUtils.js';
 const ImportarFichaView = lazy(() => import('./components/ImportarFichaView.jsx'));
 const ExcusasView = lazy(() => import('./components/ExcusasView.jsx'));
 
-const STORAGE_CENTRO_KEY = 'sena_selected_centro_id';
 const STORAGE_FICHA_KEY = 'sena_selected_ficha';
 
 const BASE_ADMIN_NAV = [
   { id: 'asistencia', label: 'Asistencia', icon: ListChecks },
   { id: 'cargar', label: 'Cargar Ficha', icon: FileUp },
   { id: 'excusas', label: 'Excusas', icon: FileCheck2 },
-  { id: 'centros', label: 'Centros', icon: Landmark },
 ];
 
 export default function App() {
@@ -85,13 +80,8 @@ export default function App() {
     documento: '',
   });
 
-  const [centros, setCentros] = useState([]);
-  const [loadingCentros, setLoadingCentros] = useState(false);
-
-  const [selectedCentroId, setSelectedCentroId] = useState(
-    () => window.localStorage.getItem(STORAGE_CENTRO_KEY) || ''
-  );
   const [fichas, setFichas] = useState([]);
+  const [loadingFichas, setLoadingFichas] = useState(false);
   const [selectedFicha, setSelectedFicha] = useState(
     () => window.localStorage.getItem(STORAGE_FICHA_KEY) || ''
   );
@@ -148,14 +138,6 @@ export default function App() {
   );
 
   // Sincronizar selección en localStorage
-  useEffect(() => {
-    if (selectedCentroId) {
-      window.localStorage.setItem(STORAGE_CENTRO_KEY, selectedCentroId);
-    } else {
-      window.localStorage.removeItem(STORAGE_CENTRO_KEY);
-    }
-  }, [selectedCentroId]);
-
   useEffect(() => {
     if (selectedFicha) {
       window.localStorage.setItem(STORAGE_FICHA_KEY, selectedFicha);
@@ -258,60 +240,20 @@ export default function App() {
     refreshUserSession,
   ]);
 
-  // Cargar Centros de Formación (solo roles Administrador / Superadmin)
-  const loadCentros = useCallback(
-    async (preferredCentroId) => {
-      if (!getSupabaseConfig().isConfigured || !isAdminRole) {
-        setCentros([]);
-        setFichas([]);
-        setAprendices([]);
-        setAttendanceMap({});
-        return;
-      }
-
-      setLoadingCentros(true);
-      try {
-        const data = await fetchCentros();
-        setCentros(data);
-
-        setSelectedCentroId((current) => {
-          const target = preferredCentroId !== undefined ? preferredCentroId : current;
-          if (target && data.some((c) => String(c.id) === String(target))) {
-            return String(target);
-          }
-          if (data.length > 0 && !target) {
-            return String(data[0].id);
-          }
-          if (target && !data.some((c) => String(c.id) === String(target))) {
-            return data.length > 0 ? String(data[0].id) : '';
-          }
-          return '';
-        });
-      } catch (err) {
-        notify({
-          type: 'error',
-          title: 'Error al conectar con Supabase',
-          message: err.message,
-          duration: 5000,
-        });
-      } finally {
-        setLoadingCentros(false);
-      }
-    },
-    [isAdminRole, notify]
-  );
-
-  // Cargar Fichas filtradas por el Centro seleccionado
+  // Cargar Centros removidos (solo se cargan Fichas directamente para Administrador / Superadmin)
   const loadFichas = useCallback(
-    async (centroId, preferredFicha) => {
-      if (!centroId || !getSupabaseConfig().isConfigured || !isAdminRole) {
+    async (preferredFicha) => {
+      if (!getSupabaseConfig().isConfigured || !isAdminRole) {
         setFichas([]);
         setSelectedFicha('');
+        setAprendices([]);
+        setAttendanceMap({});
         return [];
       }
 
+      setLoadingFichas(true);
       try {
-        const list = await fetchFichasByCentro(centroId);
+        const list = await fetchFichas();
         setFichas(list);
 
         setSelectedFicha((current) => {
@@ -325,19 +267,22 @@ export default function App() {
       } catch (err) {
         notify({
           type: 'error',
-          title: 'Error al cargar fichas',
+          title: 'Error al conectar con Supabase',
           message: err.message,
+          duration: 5000,
         });
         return [];
+      } finally {
+        setLoadingFichas(false);
       }
     },
     [isAdminRole, notify]
   );
 
-  // Cargar Aprendices y Asistencias del día para Centro + Ficha + Fecha
+  // Cargar Aprendices y Asistencias del día para Ficha + Fecha
   const loadAttendanceData = useCallback(
-    async (centroId, ficha, fecha) => {
-      if (!centroId || !ficha || !fecha || !getSupabaseConfig().isConfigured || !isAdminRole) {
+    async (ficha, fecha) => {
+      if (!ficha || !fecha || !getSupabaseConfig().isConfigured || !isAdminRole) {
         setAprendices([]);
         setAttendanceMap({});
         setExcusasMap({});
@@ -346,7 +291,7 @@ export default function App() {
 
       setLoadingAttendance(true);
       try {
-        const students = await fetchAprendicesByFicha(centroId, ficha);
+        const students = await fetchAprendicesByFicha(ficha);
         setAprendices(students);
 
         if (students.length === 0) {
@@ -394,7 +339,7 @@ export default function App() {
     let active = true;
     const timer = setTimeout(() => {
       if (active) {
-        loadCentros();
+        loadFichas();
         loadPendingExcusasCount();
       }
     }, 0);
@@ -402,33 +347,15 @@ export default function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, [configState.isConfigured, isAdminRole, loadCentros, loadPendingExcusasCount]);
+  }, [configState.isConfigured, isAdminRole, loadFichas, loadPendingExcusasCount]);
 
   useEffect(() => {
-    if (!configState.isConfigured || !isAdminRole || !selectedCentroId) return undefined;
-    let active = true;
-    const timer = setTimeout(() => {
-      if (active) loadFichas(selectedCentroId);
-    }, 0);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [configState.isConfigured, isAdminRole, selectedCentroId, loadFichas]);
-
-  useEffect(() => {
-    if (
-      !configState.isConfigured ||
-      !isAdminRole ||
-      !selectedCentroId ||
-      !selectedFicha ||
-      !selectedDate
-    ) {
+    if (!configState.isConfigured || !isAdminRole || !selectedFicha || !selectedDate) {
       return undefined;
     }
     let active = true;
     const timer = setTimeout(() => {
-      if (active) loadAttendanceData(selectedCentroId, selectedFicha, selectedDate);
+      if (active) loadAttendanceData(selectedFicha, selectedDate);
     }, 0);
     return () => {
       active = false;
@@ -437,22 +364,10 @@ export default function App() {
   }, [
     configState.isConfigured,
     isAdminRole,
-    selectedCentroId,
     selectedFicha,
     selectedDate,
     loadAttendanceData,
   ]);
-
-  const handleSelectCentro = (nextCentroId) => {
-    setSelectedCentroId(nextCentroId);
-    if (!nextCentroId) {
-      setFichas([]);
-      setSelectedFicha('');
-      setAprendices([]);
-      setAttendanceMap({});
-      setExcusasMap({});
-    }
-  };
 
   const handleSelectFicha = (nextFicha) => {
     setSelectedFicha(nextFicha);
@@ -556,7 +471,6 @@ export default function App() {
   const handleUpdatePrograma = async (nuevoPrograma) => {
     try {
       const savedPrograma = await updateFichaPrograma(
-        selectedCentroId,
         selectedFicha,
         nuevoPrograma
       );
@@ -586,12 +500,12 @@ export default function App() {
   };
 
   const handleFichaUpdated = async (nextFichaNumber) => {
-    const updatedFichas = (await loadFichas(selectedCentroId, nextFichaNumber)) || [];
+    const updatedFichas = (await loadFichas(nextFichaNumber)) || [];
     const exists = updatedFichas.some((f) => f.numero_ficha === nextFichaNumber);
     const targetFicha = exists ? nextFichaNumber : updatedFichas[0]?.numero_ficha || '';
     setSelectedFicha(targetFicha);
     if (targetFicha) {
-      await loadAttendanceData(selectedCentroId, targetFicha, selectedDate);
+      await loadAttendanceData(targetFicha, selectedDate);
     } else {
       setAprendices([]);
       setAttendanceMap({});
@@ -599,29 +513,22 @@ export default function App() {
   };
 
   const handleFichaDeleted = async () => {
-    const remainingFichas = (await loadFichas(selectedCentroId, '')) || [];
+    const remainingFichas = (await loadFichas('')) || [];
     const nextFicha = remainingFichas[0]?.numero_ficha || '';
     setSelectedFicha(nextFicha);
     if (nextFicha) {
-      await loadAttendanceData(selectedCentroId, nextFicha, selectedDate);
+      await loadAttendanceData(nextFicha, selectedDate);
     } else {
       setAprendices([]);
       setAttendanceMap({});
     }
   };
 
-  const handleImportCompleted = async ({ centroId, ficha }) => {
-    setSelectedCentroId(String(centroId));
-    await loadFichas(String(centroId), ficha);
+  const handleImportCompleted = async ({ ficha }) => {
+    await loadFichas(ficha);
     setSelectedFicha(ficha);
-    await loadAttendanceData(String(centroId), ficha, selectedDate);
+    await loadAttendanceData(ficha, selectedDate);
     setActiveTab('asistencia');
-  };
-
-  const handleCentroCreated = (created) => {
-    setCentros((prev) =>
-      [...prev, created].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
-    );
   };
 
   const handleAuthSuccess = (profile) => {
@@ -659,10 +566,10 @@ export default function App() {
     setAdminPreviewAprendiz(false);
     setShowGuide(false);
     setAuthScreenMode('login');
-    setCentros([]);
     setFichas([]);
     setAprendices([]);
     setAttendanceMap({});
+    setExcusasMap({});
     notify({
       type: 'info',
       title: 'Sesión cerrada',
@@ -673,10 +580,10 @@ export default function App() {
   const handleConfigUpdated = () => {
     const nextConfig = getSupabaseConfig();
     setConfigState(nextConfig);
-    setCentros([]);
     setFichas([]);
     setAprendices([]);
     setAttendanceMap({});
+    setExcusasMap({});
     refreshUserSession();
   };
 
@@ -945,9 +852,6 @@ export default function App() {
           <>
             {activeTab === 'asistencia' && (
               <AsistenciaView
-                centros={centros}
-                selectedCentroId={selectedCentroId}
-                onSelectCentro={handleSelectCentro}
                 fichas={fichas}
                 selectedFicha={selectedFicha}
                 onSelectFicha={handleSelectFicha}
@@ -957,16 +861,15 @@ export default function App() {
                 attendanceMap={attendanceMap}
                 excusasMap={excusasMap}
                 savingMap={savingMap}
-                loadingData={loadingAttendance || loadingCentros}
+                loadingData={loadingAttendance || loadingFichas}
                 onMarkStatus={handleMarkStatus}
                 onClearStatus={handleClearStatus}
                 onUpdatePrograma={handleUpdatePrograma}
                 onFichaUpdated={handleFichaUpdated}
                 onFichaDeleted={handleFichaDeleted}
                 onOpenExcusas={() => setActiveTab('excusas')}
-                onRefresh={() => loadAttendanceData(selectedCentroId, selectedFicha, selectedDate)}
+                onRefresh={() => loadAttendanceData(selectedFicha, selectedDate)}
                 onGoToImport={() => setActiveTab('cargar')}
-                onGoToCentros={() => setActiveTab('centros')}
                 notify={notify}
               />
             )}
@@ -980,11 +883,7 @@ export default function App() {
                 }
               >
                 <ImportarFichaView
-                  centros={centros}
-                  selectedCentroId={selectedCentroId}
-                  onSelectCentro={handleSelectCentro}
                   fichas={fichas}
-                  onCentroCreated={handleCentroCreated}
                   onImportCompleted={handleImportCompleted}
                   notify={notify}
                   isSupabaseReady={configState.isConfigured}
@@ -1002,35 +901,19 @@ export default function App() {
                 }
               >
                 <ExcusasView
-                  centros={centros}
-                  selectedCentroId={selectedCentroId}
+                  fichas={fichas}
                   selectedFicha={selectedFicha}
                   aprendices={aprendices}
                   reviewerEmail={userSession.email}
                   onExcusasChanged={async () => {
                     await loadPendingExcusasCount();
-                    if (selectedCentroId && selectedFicha && selectedDate) {
-                      await loadAttendanceData(selectedCentroId, selectedFicha, selectedDate);
+                    if (selectedFicha && selectedDate) {
+                      await loadAttendanceData(selectedFicha, selectedDate);
                     }
                   }}
                   notify={notify}
                 />
               </Suspense>
-            )}
-
-            {activeTab === 'centros' && (
-              <CentrosManager
-                centros={centros}
-                selectedCentroId={selectedCentroId}
-                onSelectCentro={handleSelectCentro}
-                onCentrosChanged={loadCentros}
-                onGoToAttendance={() => setActiveTab('asistencia')}
-                onGoToImport={() => setActiveTab('cargar')}
-                loading={loadingCentros}
-                notify={notify}
-                isSupabaseReady={configState.isConfigured}
-                onOpenConfig={() => setIsConfigOpen(true)}
-              />
             )}
 
             {activeTab === 'permisos' && isSuperadmin && (
@@ -1047,8 +930,8 @@ export default function App() {
           className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pt-1.5 backdrop-blur-md md:hidden"
         >
           <div
-            className={`mx-auto grid max-w-lg gap-1 ${
-              isSuperadmin ? 'grid-cols-5' : 'grid-cols-4'
+            className={`mx-auto grid max-w-md gap-1 ${
+              isSuperadmin ? 'grid-cols-4' : 'grid-cols-3'
             }`}
           >
             {navItems.map((item) => {
