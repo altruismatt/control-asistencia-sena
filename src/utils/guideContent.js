@@ -192,7 +192,7 @@ export function buildSectionsForRole(effectiveRole) {
       steps: [
         'Selecciona el "1. Centro de Formación", escribe el "2. Número de Ficha" y el "3. Nombre del Programa Formativo" (si subes un reporte de SOFIA Plus, la app intenta detectar la ficha y el programa automáticamente).',
         'En "Subir Archivo", selecciona o arrastra archivos PDF, Excel (.xlsx, .xls, .ods), Word (.docx), CSV, TXT o HTML. También puedes usar "Pegar Listado" (copiando desde Excel/Word) o "Manual".',
-        'Revisa la "Vista previa editable": corrige nombres o documentos de 6–12 dígitos, elimina filas sobrantes o usa "Quitar duplicados".',
+        'Revisa la "Vista previa editable": si el archivo repite al mismo aprendiz varias veces (por ejemplo en reportes de competencias o juicios), se depura automáticamente para cargarlo una sola vez.',
         'Pulsa "Guardar aprendices" para ejecutar un upsert seguro en Supabase (si el documento ya existía, actualiza su ficha, centro y nombre).',
       ],
       tips: [

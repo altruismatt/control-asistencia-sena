@@ -124,10 +124,14 @@ export default function ImportarFichaView({
         });
       } else {
         setPreviewRows(result.rows);
+        const dupNote =
+          result.duplicatesRemoved > 0
+            ? ` (se omitieron ${result.duplicatesRemoved} repeticiones automáticamente)`
+            : '';
         notify({
           type: 'success',
           title: `${result.fileTypeLabel} analizado`,
-          message: `Se detectaron ${result.rows.length} aprendices (${result.detailText}). Revisa y edita antes de guardar.`,
+          message: `Se detectaron ${result.rows.length} aprendices únicos${dupNote}. Revisa y edita antes de guardar.`,
         });
       }
     } catch (err) {
@@ -166,12 +170,25 @@ export default function ImportarFichaView({
       return;
     }
 
-    setPreviewRows((prev) => [...prev, ...result.rows]);
+    const existingDocs = new Set(
+      previewRows.map((r) => cleanDocumento(r.documento)).filter(Boolean)
+    );
+    const merged = deduplicatePreviewRows([...previewRows, ...result.rows]);
+    const addedCount = merged.length - previewRows.length;
+    const repeatedAgainstExisting = result.rows.filter((r) =>
+      existingDocs.has(cleanDocumento(r.documento))
+    ).length;
+    const totalOmitted = (result.duplicatesRemoved || 0) + repeatedAgainstExisting;
+
+    setPreviewRows(merged);
     setPasteText('');
     notify({
-      type: 'success',
-      title: 'Filas detectadas',
-      message: `Se agregaron ${result.rows.length} aprendices a la vista previa.`,
+      type: addedCount > 0 ? 'success' : 'info',
+      title: addedCount > 0 ? 'Filas únicas agregadas' : 'Aprendices ya listados',
+      message:
+        addedCount > 0
+          ? `Se agregaron ${addedCount} aprendices únicos${totalOmitted > 0 ? ` (se omitieron ${totalOmitted} repetidos)` : ''}.`
+          : `Los ${result.rows.length} aprendices detectados ya estaban en la vista previa; no se duplicaron.`,
     });
   };
 
@@ -193,6 +210,15 @@ export default function ImportarFichaView({
         type: 'warning',
         title: 'Nombre inválido',
         message: 'Escribe el nombre completo del aprendiz.',
+      });
+      return;
+    }
+
+    if (previewRows.some((r) => cleanDocumento(r.documento) === doc)) {
+      notify({
+        type: 'info',
+        title: 'Aprendiz ya listado',
+        message: `El documento ${doc} ya se encuentra en la vista previa; no se duplicará.`,
       });
       return;
     }
@@ -533,7 +559,7 @@ export default function ImportarFichaView({
                     : 'Seleccionar o arrastrar documento con el listado'}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Detecta automáticamente documentos (6-12 dígitos), nombres, ficha y programa formativo
+                  Detecta documentos, nombres, ficha y programa; si un aprendiz se repite en el archivo, solo se carga 1 vez
                 </p>
                 <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
                   <span className="rounded-md border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">

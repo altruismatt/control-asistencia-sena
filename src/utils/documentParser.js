@@ -1,4 +1,5 @@
 import {
+  deduplicatePreviewRows,
   detectFichaFromText,
   detectProgramaFromText,
   parseTableRowsToApprentices,
@@ -25,6 +26,7 @@ function extractHtmlRows(htmlText, options = {}) {
     const collected = [];
     let detectedFicha = '';
     let detectedPrograma = '';
+    let totalRawRows = 0;
 
     for (const table of tables) {
       const matrix = Array.from(table.querySelectorAll('tr')).map((tr) =>
@@ -38,24 +40,37 @@ function extractHtmlRows(htmlText, options = {}) {
       });
       if (!detectedFicha && parsed.detectedFicha) detectedFicha = parsed.detectedFicha;
       if (!detectedPrograma && parsed.detectedPrograma) detectedPrograma = parsed.detectedPrograma;
+      totalRawRows += parsed.totalRawRows ?? parsed.rows.length;
       if (parsed.rows.length > 0) collected.push(...parsed.rows);
     }
 
     if (collected.length > 0) {
-      return { rows: collected, detectedFicha, detectedPrograma };
+      const uniqueRows = deduplicatePreviewRows(collected);
+      return {
+        rows: uniqueRows,
+        detectedFicha,
+        detectedPrograma,
+        totalRawRows,
+        duplicatesRemoved: Math.max(0, totalRawRows - uniqueRows.length),
+      };
     }
   }
 
   const bodyText = doc.body?.innerText || doc.body?.textContent || '';
   const detectedFicha = detectFichaFromText(bodyText);
   const detectedPrograma = detectProgramaFromText(bodyText);
+  const rawFallbackRows = parseTextLinesToApprentices(bodyText.split(/\r?\n/), {
+    fichaToIgnore: fichaToIgnore || detectedFicha,
+    source: 'html',
+    deduplicate: false,
+  });
+  const uniqueRows = deduplicatePreviewRows(rawFallbackRows);
   return {
-    rows: parseTextLinesToApprentices(bodyText.split(/\r?\n/), {
-      fichaToIgnore: fichaToIgnore || detectedFicha,
-      source: 'html',
-    }),
+    rows: uniqueRows,
     detectedFicha,
     detectedPrograma,
+    totalRawRows: rawFallbackRows.length,
+    duplicatesRemoved: rawFallbackRows.length - uniqueRows.length,
   };
 }
 

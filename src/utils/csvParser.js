@@ -1,4 +1,7 @@
 import {
+  deduplicatePreviewRows,
+  detectFichaFromText,
+  detectProgramaFromText,
   parseTableRowsToApprentices,
   parseTextLinesToApprentices,
 } from './apprenticeParser.js';
@@ -21,8 +24,15 @@ function detectDelimiter(sampleLines) {
   let bestScore = -1;
 
   for (const delim of delimiters) {
-    const counts = sampleLines.slice(0, 8).map((line) => line.split(delim).length - 1);
-    const total = counts.reduce((acc, n) => acc + n, 0);
+    let total = 0;
+    for (const line of sampleLines.slice(0, 8)) {
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        if (ch === '"') inQuotes = !inQuotes;
+        else if (!inQuotes && ch === delim) total += 1;
+      }
+    }
     if (total > bestScore) {
       bestScore = total;
       bestDelimiter = delim;
@@ -32,29 +42,43 @@ function detectDelimiter(sampleLines) {
   return bestScore > 0 ? bestDelimiter : ',';
 }
 
-function splitCsvLine(line, delimiter) {
-  const cells = [];
-  let current = '';
+function parseCsvToMatrix(text, delimiter) {
+  const rows = [];
+  let currentRow = [];
+  let currentCell = '';
   let inQuotes = false;
+  const input = String(text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
+      if (inQuotes && input[i + 1] === '"') {
+        currentCell += '"';
         i += 1;
       } else {
         inQuotes = !inQuotes;
       }
     } else if (ch === delimiter && !inQuotes) {
-      cells.push(current.trim());
-      current = '';
+      currentRow.push(currentCell.trim());
+      currentCell = '';
+    } else if (ch === '\n' && !inQuotes) {
+      currentRow.push(currentCell.trim());
+      if (currentRow.some(Boolean)) {
+        rows.push(currentRow);
+      }
+      currentRow = [];
+      currentCell = '';
     } else {
-      current += ch;
+      currentCell += ch;
     }
   }
-  cells.push(current.trim());
-  return cells;
+
+  currentRow.push(currentCell.trim());
+  if (currentRow.some(Boolean)) {
+    rows.push(currentRow);
+  }
+
+  return rows;
 }
 
 /**
@@ -66,7 +90,7 @@ export function parseCsvTextToApprentices(text, fichaToIgnore = '') {
 }
 
 /**
- * Parsea texto CSV/TSV devolviendo filas, ficha y programa formativo detectados si existen en el archivo.
+ * Parsea texto CSV/TSV devolviendo filas únicas, ficha y programa formativo detectados si existen en el archivo.
  */
 export function parseCsvTextDetailed(text, fichaToIgnore = '') {
   const rawLines = String(text ?? '')
@@ -77,11 +101,17 @@ export function parseCsvTextDetailed(text, fichaToIgnore = '') {
     .filter(Boolean);
 
   if (rawLines.length === 0) {
-    return { rows: [], detectedFicha: '', detectedPrograma: '' };
+    return {
+      rows: [],
+      detectedFicha: '',
+      detectedPrograma: '',
+      totalRawRows: 0,
+      duplicatesRemoved: 0,
+    };
   }
 
   const delimiter = detectDelimiter(rawLines);
-  const rows2d = rawLines.map((line) => splitCsvLine(line, delimiter));
+  const rows2d = parseCsvToMatrix(text, delimiter);
   return parseTableRowsToApprentices(rows2d, { fichaToIgnore, source: 'csv' });
 }
 
@@ -89,15 +119,23 @@ export function parseCsvTextDetailed(text, fichaToIgnore = '') {
  * Parsea texto plano (.txt o pegado libre) detectando automáticamente si es delimitado o línea por línea.
  */
 export function parsePlainTextDetailed(text, fichaToIgnore = '') {
-  const lines = String(text ?? '')
+  const cleanText = String(text ?? '')
     .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
+    .replace(/\r/g, '\n');
+
+  const lines = cleanText
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
 
   if (lines.length === 0) {
-    return { rows: [], detectedFicha: '', detectedPrograma: '' };
+    return {
+      rows: [],
+      detectedFicha: '',
+      detectedPrograma: '',
+      totalRawRows: 0,
+      duplicatesRemoved: 0,
+    };
   }
 
   const looksDelimited = lines.some(
@@ -105,12 +143,23 @@ export function parsePlainTextDetailed(text, fichaToIgnore = '') {
   );
 
   if (looksDelimited) {
-    return parseCsvTextDetailed(text, fichaToIgnore);
+    return parseCsvTextDetailed(cleanText, fichaToIgnore);
   }
 
+  const detectedFicha = detectFichaFromText(cleanText);
+  const detectedPrograma = detectProgramaFromText(cleanText);
+  const rawRows = parseTextLinesToApprentices(lines, {
+    fichaToIgnore: fichaToIgnore || detectedFicha,
+    source: 'txt',
+    deduplicate: false,
+  });
+  const rows = deduplicatePreviewRows(rawRows);
+
   return {
-    rows: parseTextLinesToApprentices(lines, { fichaToIgnore, source: 'txt' }),
-    detectedFicha: '',
-    detectedPrograma: '',
+    rows,
+    detectedFicha,
+    detectedPrograma,
+    totalRawRows: rawRows.length,
+    duplicatesRemoved: rawRows.length - rows.length,
   };
 }

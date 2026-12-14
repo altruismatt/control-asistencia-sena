@@ -1,8 +1,10 @@
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
+  deduplicatePreviewRows,
   detectFichaFromText,
   detectProgramaFromText,
+  parseTableRowsToApprentices,
   parseTextLinesToApprentices,
 } from './apprenticeParser.js';
 
@@ -94,13 +96,41 @@ export async function extractApprenticesFromPdf(file, options = {}) {
   }
 
   const fullText = allLines.join('\n');
-  const detectedFicha = detectFichaFromText(fullText);
-  const detectedPrograma = detectProgramaFromText(fullText);
+  let detectedFicha = detectFichaFromText(fullText);
+  let detectedPrograma = detectProgramaFromText(fullText);
   const effectiveIgnoreFicha = fichaToIgnore || detectedFicha;
-  const rows = parseTextLinesToApprentices(allLines, {
+
+  // Si el PDF tiene columnas separadas con tabuladores y encabezados reconocibles, usar parser tabular
+  if (allLines.some((l) => l.includes('\t'))) {
+    const tabMatrix = allLines.map((l) => l.split('\t').map((cell) => cell.trim()));
+    const tableParsed = parseTableRowsToApprentices(tabMatrix, {
+      fichaToIgnore: effectiveIgnoreFicha,
+      source: 'pdf',
+      requireHeaders: true,
+    });
+    if (tableParsed.usedTableHeaders && tableParsed.rows.length > 0) {
+      if (!detectedFicha && tableParsed.detectedFicha) detectedFicha = tableParsed.detectedFicha;
+      if (!detectedPrograma && tableParsed.detectedPrograma) {
+        detectedPrograma = tableParsed.detectedPrograma;
+      }
+      return {
+        rows: tableParsed.rows,
+        numPages: pdf.numPages,
+        detectedFicha,
+        detectedPrograma,
+        rawLinesCount: allLines.length,
+        totalRawRows: tableParsed.totalRawRows,
+        duplicatesRemoved: tableParsed.duplicatesRemoved,
+      };
+    }
+  }
+
+  const rawRows = parseTextLinesToApprentices(allLines, {
     fichaToIgnore: effectiveIgnoreFicha,
     source: 'pdf',
+    deduplicate: false,
   });
+  const rows = deduplicatePreviewRows(rawRows);
 
   return {
     rows,
@@ -108,5 +138,7 @@ export async function extractApprenticesFromPdf(file, options = {}) {
     detectedFicha,
     detectedPrograma,
     rawLinesCount: allLines.length,
+    totalRawRows: rawRows.length,
+    duplicatesRemoved: rawRows.length - rows.length,
   };
 }

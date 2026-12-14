@@ -10,7 +10,11 @@ import {
   parseTableRowsToApprentices,
   parseTextLinesToApprentices,
 } from '../apprenticeParser.js';
-import { parseCsvTextToApprentices } from '../csvParser.js';
+import {
+  parseCsvTextDetailed,
+  parseCsvTextToApprentices,
+  parsePlainTextDetailed,
+} from '../csvParser.js';
 import { formatTimeDisplay, normalizeSearchText } from '../dateUtils.js';
 import {
   buildAsistenciaWorkbook,
@@ -181,6 +185,62 @@ describe('csvParser, spreadsheetParser y wordParser', () => {
       documento: '1012345678',
       nombre: 'Daniela Morales',
     });
+  });
+
+  it('deduplica automáticamente reportes de competencias donde cada aprendiz se repite decenas de veces y detecta Ficha/Programa en columnas', () => {
+    const csv = [
+      'Ficha,Programa,Documento,Nombre del Aprendiz,Competencia / Evaluación,Resultado de Aprendizaje,Estado',
+      '3169143,GESTIÓN LOGÍSTICA,1010096597,JHAN CARLOS HERNANDEZ AGUDELO,"1 - PROMOVER LA INTERACCIÓN",45527 - COMUNICACIÓN,POR EVALUAR',
+      '3169143,GESTIÓN LOGÍSTICA,1010096597,JHAN CARLOS HERNANDEZ AGUDELO,"1 - PROMOVER LA INTERACCIÓN",45528 - OPORTUNIDADES,POR EVALUAR',
+      '3169143,GESTIÓN LOGÍSTICA,1114058255,PAULA ANDREA MORALES CORREA,"1 - PROMOVER LA INTERACCIÓN",45527 - COMUNICACIÓN,POR EVALUAR',
+      '3169143,GESTIÓN LOGÍSTICA,1114058255,PAULA ANDREA MORALES CORREA,"2 - ETAPA PRACTICA",45511 - PRACTICA,POR EVALUAR',
+      '3169143,GESTIÓN LOGÍSTICA,1026571928,ANDRES FELIPE TRIVIÑO CARMONA,"2 - ETAPA PRACTICA",45511 - PRACTICA,POR EVALUAR',
+      'Documento,Nombre del Aprendiz,Competencias Pendientes,Evaluaciones por Calificar,Nivel de Alerta',
+      '1010096597,JHAN CARLOS HERNANDEZ AGUDELO,21,90,CRÍTICO (>3)',
+      '1114058255,PAULA ANDREA MORALES CORREA,20,87,CRÍTICO (>3)',
+      '1108253791,DANIEL STIVEN HINCAPIE TABAREZ,1,1,PENDIENTE',
+    ].join('\n');
+
+    const detailed = parseCsvTextDetailed(csv);
+    expect(detailed.detectedFicha).toBe('3169143');
+    expect(detailed.detectedPrograma).toBe('Gestión Logística');
+    expect(detailed.totalRawRows).toBe(8);
+    expect(detailed.duplicatesRemoved).toBe(4);
+    expect(detailed.rows).toHaveLength(4);
+    expect(detailed.rows.map((r) => r.documento)).toEqual([
+      '1010096597',
+      '1114058255',
+      '1026571928',
+      '1108253791',
+    ]);
+    expect(detailed.rows[0].nombre).toBe('Jhan Carlos Hernandez Agudelo');
+
+    const pasted = parsePlainTextDetailed(csv);
+    expect(pasted.rows).toHaveLength(4);
+    expect(pasted.duplicatesRemoved).toBe(4);
+  });
+
+  it('deduplica aprendices repetidos entre varias hojas de un libro Excel', async () => {
+    const sheet1 = XLSX.utils.aoa_to_sheet([
+      ['Ficha', 'Programa', 'Documento', 'Nombre del Aprendiz', 'Estado'],
+      ['3169143', 'GESTIÓN LOGÍSTICA', '1010096597', 'JHAN CARLOS HERNANDEZ AGUDELO', 'POR EVALUAR'],
+      ['3169143', 'GESTIÓN LOGÍSTICA', '1010096597', 'JHAN CARLOS HERNANDEZ AGUDELO', 'POR EVALUAR'],
+    ]);
+    const sheet2 = XLSX.utils.aoa_to_sheet([
+      ['Documento', 'Nombre del Aprendiz', 'Nivel de Alerta'],
+      ['1010096597', 'JHAN CARLOS HERNANDEZ AGUDELO', 'CRÍTICO (>3)'],
+      ['1116073324', 'MARIA JOSE VELASQUEZ MORENO', 'PENDIENTE'],
+    ]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet1, 'Evaluaciones');
+    XLSX.utils.book_append_sheet(wb, sheet2, 'Alertas');
+    const arrayBuffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+
+    const result = await extractApprenticesFromWorkbookArrayBuffer(arrayBuffer);
+    expect(result.detectedFicha).toBe('3169143');
+    expect(result.detectedPrograma).toBe('Gestión Logística');
+    expect(result.rows).toHaveLength(2);
+    expect(result.duplicatesRemoved).toBe(2);
   });
 });
 

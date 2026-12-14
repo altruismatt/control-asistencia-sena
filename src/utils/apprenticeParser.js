@@ -96,10 +96,10 @@ export function evaluatePreviewRows(rows) {
 }
 
 /**
- * Deduplica filas por documento conservando la primera ocurrencia.
+ * Deduplica filas por documento conservando la primera ocurrencia válida.
  */
 export function deduplicatePreviewRows(rows) {
-  const seen = new Set();
+  const indexByDoc = new Map();
   const result = [];
   for (const row of rows) {
     const doc = cleanDocumento(row.documento);
@@ -107,9 +107,12 @@ export function deduplicatePreviewRows(rows) {
       result.push(row);
       continue;
     }
-    if (!seen.has(doc)) {
-      seen.add(doc);
+    const existingIndex = indexByDoc.get(doc);
+    if (existingIndex === undefined) {
+      indexByDoc.set(doc, result.length);
       result.push(row);
+    } else if (!isValidNombre(result[existingIndex].nombre) && isValidNombre(row.nombre)) {
+      result[existingIndex] = row;
     }
   }
   return result;
@@ -194,7 +197,7 @@ function extractFromSingleLine(rawLine, fichaToIgnore = '') {
  * Incluye soporte para filas envueltas en 2 líneas (documento en una línea y nombre en la siguiente).
  */
 export function parseTextLinesToApprentices(lines, options = {}) {
-  const { fichaToIgnore = '', source = 'pdf' } = options;
+  const { fichaToIgnore = '', source = 'pdf', deduplicate = true } = options;
   const cleanedLines = lines
     .map((line) => String(line ?? '').replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim())
     .filter(Boolean);
@@ -230,7 +233,7 @@ export function parseTextLinesToApprentices(lines, options = {}) {
     }
   }
 
-  return detected;
+  return deduplicate ? deduplicatePreviewRows(detected) : detected;
 }
 
 function normalizeHeaderCell(cell) {
@@ -240,6 +243,21 @@ function normalizeHeaderCell(cell) {
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 }
+
+const FULL_NAME_HEADER_KEYS = new Set([
+  'nombre',
+  'nombrecompleto',
+  'nombresyapellidos',
+  'apellidosynombres',
+  'aprendiz',
+  'estudiante',
+  'nombredelaprendiz',
+  'nombreaprendiz',
+  'nombrecompletoaprendiz',
+  'nombrecompletoaprendices',
+  'nombreestudiante',
+  'nombredelestudiante',
+]);
 
 function detectTableColumns(headerRow) {
   const normalized = headerRow.map(normalizeHeaderCell);
@@ -260,12 +278,6 @@ function detectTableColumns(headerRow) {
     ].some((key) => h === key || h.includes('documento') || h.includes('identificacion') || h.includes('cedula'))
   );
 
-  const fullNameIndex = normalized.findIndex((h) =>
-    ['nombre', 'nombrecompleto', 'nombresyapellidos', 'apellidosynombres', 'aprendiz', 'estudiante'].some(
-      (key) => h === key
-    )
-  );
-
   const firstNamesIndex = normalized.findIndex((h) => h === 'nombres' || h === 'nombre1');
   const lastNamesIndex = normalized.findIndex((h) => h === 'apellidos' || h === 'apellido');
 
@@ -273,6 +285,36 @@ function detectTableColumns(headerRow) {
   const segundoNombreIndex = normalized.findIndex((h) => h === 'segundonombre');
   const primerApellidoIndex = normalized.findIndex((h) => h === 'primerapellido');
   const segundoApellidoIndex = normalized.findIndex((h) => h === 'segundoapellido');
+
+  const hasSplitNameCols =
+    firstNamesIndex !== -1 ||
+    lastNamesIndex !== -1 ||
+    primerNombreIndex !== -1 ||
+    primerApellidoIndex !== -1;
+
+  let fullNameIndex = normalized.findIndex((h) => FULL_NAME_HEADER_KEYS.has(h));
+  if (fullNameIndex === -1 && !hasSplitNameCols) {
+    fullNameIndex = normalized.findIndex(
+      (h) =>
+        h.includes('nombre') &&
+        !h.includes('programa') &&
+        !h.includes('centro') &&
+        !h.includes('regional') &&
+        !h.includes('competencia') &&
+        !h.includes('resultado') &&
+        !h.includes('evaluacion') &&
+        !h.includes('nivel') &&
+        !h.includes('primer') &&
+        !h.includes('segundo')
+    );
+  }
+
+  const fichaIndex = normalized.findIndex((h) =>
+    ['ficha', 'numeroficha', 'numficha', 'noficha', 'codigoficha', 'fichacaracterizacion'].includes(h)
+  );
+  const programaIndex = normalized.findIndex((h) =>
+    ['programa', 'programaformativo', 'programadeformacion', 'denominacion', 'denominaciondelprograma'].includes(h)
+  );
 
   const hasNameColumns =
     fullNameIndex !== -1 ||
@@ -294,6 +336,8 @@ function detectTableColumns(headerRow) {
     segundoNombreIndex,
     primerApellidoIndex,
     segundoApellidoIndex,
+    fichaIndex,
+    programaIndex,
   };
 }
 
@@ -302,13 +346,20 @@ function detectTableColumns(headerRow) {
  * incluso cuando hay filas de metadatos arriba (como en reportes de SOFIA Plus).
  */
 export function parseTableRowsToApprentices(rows2d, options = {}) {
-  const { fichaToIgnore = '', source = 'table' } = options;
+  const { fichaToIgnore = '', source = 'table', requireHeaders = false } = options;
   const nonEmptyRows = (rows2d || [])
     .map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? '').trim()) : []))
     .filter((row) => row.some(Boolean));
 
   if (nonEmptyRows.length === 0) {
-    return { rows: [], detectedFicha: '', detectedPrograma: '' };
+    return {
+      rows: [],
+      detectedFicha: '',
+      detectedPrograma: '',
+      totalRawRows: 0,
+      duplicatesRemoved: 0,
+      usedTableHeaders: false,
+    };
   }
 
   const metadataText = nonEmptyRows
@@ -316,8 +367,8 @@ export function parseTableRowsToApprentices(rows2d, options = {}) {
     .map((row) => row.filter(Boolean).join(' '))
     .join('\n');
 
-  const detectedFicha = detectFichaFromText(metadataText);
-  const detectedPrograma = detectProgramaFromText(metadataText);
+  let detectedFicha = detectFichaFromText(metadataText);
+  let detectedPrograma = detectProgramaFromText(metadataText);
   const effectiveIgnoreFicha = fichaToIgnore || detectedFicha;
 
   // Buscar fila de encabezados dentro de las primeras 25 filas
@@ -339,6 +390,30 @@ export function parseTableRowsToApprentices(rows2d, options = {}) {
 
     for (let i = headerRowIndex + 1; i < nonEmptyRows.length; i += 1) {
       const cells = nonEmptyRows[i];
+
+      // Si dentro del mismo archivo aparece una segunda tabla con otra estructura de columnas
+      const maybeSubHeader = detectTableColumns(cells);
+      if (
+        maybeSubHeader &&
+        !isValidDocumento(cleanDocumento(cells[maybeSubHeader.docIndex] ?? ''))
+      ) {
+        columns = maybeSubHeader;
+        continue;
+      }
+
+      if (!detectedFicha && columns.fichaIndex !== -1) {
+        const fichaCell = String(cells[columns.fichaIndex] ?? '').trim();
+        const fichaMatch = fichaCell.match(/\d{5,10}/);
+        if (fichaMatch) detectedFicha = fichaMatch[0];
+      }
+
+      if (!detectedPrograma && columns.programaIndex !== -1) {
+        const programaCell = String(cells[columns.programaIndex] ?? '').trim();
+        if (programaCell.length >= 4 && !/^\d+$/.test(programaCell)) {
+          detectedPrograma = formatNombre(programaCell);
+        }
+      }
+
       const doc = cleanDocumento(cells[columns.docIndex] ?? '');
 
       let rawName = '';
@@ -365,23 +440,55 @@ export function parseTableRowsToApprentices(rows2d, options = {}) {
       } else if ((doc && doc.length >= 6) || (nombre && nombre.length >= 3)) {
         // Solo conservar filas parcialmente válidas si no parecen filas de totales/pie de página
         const joined = cells.join(' ');
-        if (!HEADER_OR_NOISE_REGEX.test(joined) && !/^total\b/i.test(joined)) {
+        if (
+          !HEADER_OR_NOISE_REGEX.test(joined) &&
+          !/^total\b/i.test(joined) &&
+          !/^resumen\b/i.test(joined)
+        ) {
           parsedRows.push(createPreviewRow(doc, nombre, source));
         }
       }
     }
 
     if (parsedRows.length > 0) {
-      return { rows: parsedRows, detectedFicha, detectedPrograma };
+      const dedupedRows = deduplicatePreviewRows(parsedRows);
+      return {
+        rows: dedupedRows,
+        detectedFicha,
+        detectedPrograma,
+        totalRawRows: parsedRows.length,
+        duplicatesRemoved: parsedRows.length - dedupedRows.length,
+        usedTableHeaders: true,
+      };
     }
+  }
+
+  if (requireHeaders) {
+    return {
+      rows: [],
+      detectedFicha,
+      detectedPrograma,
+      totalRawRows: 0,
+      duplicatesRemoved: 0,
+      usedTableHeaders: false,
+    };
   }
 
   // Respaldo: extracción línea por línea cuando la tabla no tiene encabezados estándar
   const lines = nonEmptyRows.map((row) => row.filter(Boolean).join(' '));
+  const rawFallbackRows = parseTextLinesToApprentices(lines, {
+    fichaToIgnore: effectiveIgnoreFicha,
+    source,
+    deduplicate: false,
+  });
+  const dedupedRows = deduplicatePreviewRows(rawFallbackRows);
   return {
-    rows: parseTextLinesToApprentices(lines, { fichaToIgnore: effectiveIgnoreFicha, source }),
+    rows: dedupedRows,
     detectedFicha,
     detectedPrograma,
+    totalRawRows: rawFallbackRows.length,
+    duplicatesRemoved: rawFallbackRows.length - dedupedRows.length,
+    usedTableHeaders: false,
   };
 }
 

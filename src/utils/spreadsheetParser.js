@@ -1,8 +1,8 @@
-import { parseTableRowsToApprentices } from './apprenticeParser.js';
+import { deduplicatePreviewRows, parseTableRowsToApprentices } from './apprenticeParser.js';
 
 /**
  * Extrae aprendices desde hojas de cálculo (.xlsx, .xls, .ods) directamente en el navegador.
- * Recorre todas las hojas del libro para reunir aprendices y detectar Ficha/Programa Formativo.
+ * Recorre todas las hojas del libro para reunir aprendices únicos y detectar Ficha/Programa Formativo.
  */
 export async function extractApprenticesFromWorkbookArrayBuffer(arrayBuffer, options = {}) {
   const { fichaToIgnore = '' } = options;
@@ -12,6 +12,7 @@ export async function extractApprenticesFromWorkbookArrayBuffer(arrayBuffer, opt
   const allRows = [];
   let detectedFicha = '';
   let detectedPrograma = '';
+  let totalRawRows = 0;
 
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
@@ -30,16 +31,21 @@ export async function extractApprenticesFromWorkbookArrayBuffer(arrayBuffer, opt
 
     if (!detectedFicha && parsed.detectedFicha) detectedFicha = parsed.detectedFicha;
     if (!detectedPrograma && parsed.detectedPrograma) detectedPrograma = parsed.detectedPrograma;
+    totalRawRows += parsed.totalRawRows ?? parsed.rows.length;
     if (parsed.rows.length > 0) {
       allRows.push(...parsed.rows);
     }
   }
 
+  const uniqueRows = deduplicatePreviewRows(allRows);
+
   return {
-    rows: allRows,
+    rows: uniqueRows,
     detectedFicha,
     detectedPrograma,
     sheetCount: workbook.SheetNames.length,
+    totalRawRows,
+    duplicatesRemoved: Math.max(0, totalRawRows - uniqueRows.length),
   };
 }
 

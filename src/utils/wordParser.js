@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import {
+  deduplicatePreviewRows,
   detectFichaFromText,
   detectProgramaFromText,
   parseTableRowsToApprentices,
@@ -40,13 +41,14 @@ export function parseWordXmlToApprentices(xmlContent, options = {}) {
   const allParagraphLines = allParagraphMatches.map((m) => stripXmlTags(m[1])).filter(Boolean);
   const fullText = allParagraphLines.join('\n');
 
-  const detectedFicha = detectFichaFromText(fullText);
-  const detectedPrograma = detectProgramaFromText(fullText);
+  let detectedFicha = detectFichaFromText(fullText);
+  let detectedPrograma = detectProgramaFromText(fullText);
   const effectiveIgnoreFicha = fichaToIgnore || detectedFicha;
 
   // 1. Extraer tablas de Word (<w:tbl> -> <w:tr> -> <w:tc>)
   const tables = [...xml.matchAll(/<w:tbl\b[^>]*>([\s\S]*?)<\/w:tbl>/gi)];
   const tableRowsDetected = [];
+  let totalRawRows = 0;
 
   for (const tableMatch of tables) {
     const trMatches = [...tableMatch[1].matchAll(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/gi)];
@@ -56,9 +58,15 @@ export function parseWordXmlToApprentices(xmlContent, options = {}) {
     });
 
     const parsedTable = parseTableRowsToApprentices(matrix, {
-      fichaToIgnore: effectiveIgnoreFicha,
+      fichaToIgnore: effectiveIgnoreFicha || detectedFicha,
       source: 'word',
     });
+
+    if (!detectedFicha && parsedTable.detectedFicha) detectedFicha = parsedTable.detectedFicha;
+    if (!detectedPrograma && parsedTable.detectedPrograma) {
+      detectedPrograma = parsedTable.detectedPrograma;
+    }
+    totalRawRows += parsedTable.totalRawRows ?? parsedTable.rows.length;
 
     if (parsedTable.rows.length > 0) {
       tableRowsDetected.push(...parsedTable.rows);
@@ -66,21 +74,29 @@ export function parseWordXmlToApprentices(xmlContent, options = {}) {
   }
 
   if (tableRowsDetected.length > 0) {
+    const uniqueRows = deduplicatePreviewRows(tableRowsDetected);
     return {
-      rows: tableRowsDetected,
+      rows: uniqueRows,
       detectedFicha,
       detectedPrograma,
+      totalRawRows,
+      duplicatesRemoved: Math.max(0, totalRawRows - uniqueRows.length),
     };
   }
 
   // 2. Respaldo: si el documento no usa tablas, analizar párrafos de texto
+  const rawParagraphRows = parseTextLinesToApprentices(allParagraphLines, {
+    fichaToIgnore: effectiveIgnoreFicha,
+    source: 'word',
+    deduplicate: false,
+  });
+  const uniqueRows = deduplicatePreviewRows(rawParagraphRows);
   return {
-    rows: parseTextLinesToApprentices(allParagraphLines, {
-      fichaToIgnore: effectiveIgnoreFicha,
-      source: 'word',
-    }),
+    rows: uniqueRows,
     detectedFicha,
     detectedPrograma,
+    totalRawRows: rawParagraphRows.length,
+    duplicatesRemoved: rawParagraphRows.length - uniqueRows.length,
   };
 }
 
