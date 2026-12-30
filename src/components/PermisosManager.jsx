@@ -14,6 +14,7 @@ import {
   upsertPerfilUsuario,
 } from '../services/attendanceService.js';
 import { normalizeSearchText } from '../utils/dateUtils.js';
+import PorteriaLinksPanel from './PorteriaLinksPanel.jsx';
 
 const ROLE_META = {
   superadmin: {
@@ -33,7 +34,7 @@ const ROLE_META = {
   },
 };
 
-export default function PermisosManager({ currentEmail, notify }) {
+export default function PermisosManager({ currentEmail, sedes = [], notify }) {
   const [perfiles, setPerfiles] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -409,6 +410,8 @@ export default function PermisosManager({ currentEmail, notify }) {
           </div>
         )}
       </section>
+
+      <PorteriaLinksPanel sedes={sedes} notify={notify} />
     </div>
   );
 }

@@ -24,8 +24,7 @@ function mapSupabaseError(error, fallbackMessage) {
   if (
     error.code === '42P01' ||
     error.code === '42703' ||
-    String(error.message).includes('does not exist') ||
-    String(error.message).includes('column')
+    String(error.message).includes('does not exist')
   ) {
     return new Error(
       'Tu base de datos en Supabase necesita actualizarse. Abre Configuración y ejecuta el Script SQL de Migración.'
@@ -56,22 +55,107 @@ async function resolveFallbackCentroId(supabase) {
 }
 
 /**
- * Obtiene todas las fichas únicas registradas con su programa formativo y total de aprendices.
- * Usa paginación para soportar listados con más de 1,000 aprendices.
+ * Lista todas las Sedes registradas (tabla centros_formacion).
  */
-export async function fetchFichas() {
+export async function fetchSedes() {
+  const supabase = requireClient();
+  const { data, error } = await supabase
+    .from('centros_formacion')
+    .select('id, nombre, creado_en')
+    .order('nombre', { ascending: true });
+
+  if (error) throw mapSupabaseError(error, 'Error al cargar las sedes.');
+  return data ?? [];
+}
+
+/**
+ * Crea una nueva Sede.
+ */
+export async function createSede(nombre) {
+  const supabase = requireClient();
+  const clean = String(nombre ?? '').trim();
+  if (clean.length < 2) {
+    throw new Error('Escribe un nombre válido para la sede.');
+  }
+
+  const { data, error } = await supabase
+    .from('centros_formacion')
+    .insert({ nombre: clean })
+    .select('id, nombre, creado_en')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('Ya existe una sede con ese nombre.');
+    }
+    throw mapSupabaseError(error, 'No se pudo crear la sede.');
+  }
+  return data;
+}
+
+/**
+ * Renombra una Sede existente.
+ */
+export async function updateSede(id, nombre) {
+  const supabase = requireClient();
+  const clean = String(nombre ?? '').trim();
+  if (clean.length < 2) {
+    throw new Error('Escribe un nombre válido para la sede.');
+  }
+
+  const { data, error } = await supabase
+    .from('centros_formacion')
+    .update({ nombre: clean })
+    .eq('id', id)
+    .select('id, nombre, creado_en')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('Ya existe otra sede con ese nombre.');
+    }
+    throw mapSupabaseError(error, 'No se pudo actualizar la sede.');
+  }
+  return data;
+}
+
+/**
+ * Elimina una Sede (solo si no tiene aprendices asociados).
+ */
+export async function deleteSede(id) {
+  const supabase = requireClient();
+  const { error } = await supabase.from('centros_formacion').delete().eq('id', id);
+  if (error) {
+    if (error.code === '23503') {
+      throw new Error('No se puede eliminar esta sede porque tiene fichas/aprendices asociados.');
+    }
+    throw mapSupabaseError(error, 'No se pudo eliminar la sede.');
+  }
+}
+
+/**
+ * Obtiene todas las fichas únicas registradas con su sede, programa formativo y total de aprendices.
+ * Si se pasa sedeId (distinto de 'ALL'/vacío), filtra únicamente las fichas de esa sede.
+ */
+export async function fetchFichas(sedeId = null) {
   const supabase = requireClient();
 
   const pageSize = 1000;
   let from = 0;
   const fichaMap = new Map();
+  const filterBySede = sedeId !== null && sedeId !== '' && String(sedeId) !== 'ALL';
 
   while (true) {
-    const { data, error } = await supabase
+    let query = supabase
       .from('aprendices')
-      .select('numero_ficha, programa_formativo')
+      .select('numero_ficha, programa_formativo, centro_id')
       .range(from, from + pageSize - 1);
 
+    if (filterBySede) {
+      query = query.eq('centro_id', Number(sedeId));
+    }
+
+    const { data, error } = await query;
     if (error) throw mapSupabaseError(error, 'Error al consultar las fichas.');
 
     const rows = data ?? [];
@@ -79,16 +163,21 @@ export async function fetchFichas() {
       const ficha = String(row.numero_ficha ?? '').trim();
       if (!ficha) continue;
       const programa = String(row.programa_formativo ?? '').trim();
+      const centroId = row.centro_id ?? null;
       const existing = fichaMap.get(ficha);
       if (existing) {
         existing.total_aprendices += 1;
         if (!existing.programa_formativo && programa) {
           existing.programa_formativo = programa;
         }
+        if (!existing.centro_id && centroId) {
+          existing.centro_id = centroId;
+        }
       } else {
         fichaMap.set(ficha, {
           numero_ficha: ficha,
           programa_formativo: programa,
+          centro_id: centroId,
           total_aprendices: 1,
         });
       }
@@ -123,10 +212,16 @@ export async function fetchAprendicesByFicha(numeroFicha) {
 /**
  * Guarda o actualiza masivamente aprendices en Supabase usando upsert por documento.
  */
-export async function upsertAprendices(numeroFicha, aprendices, programaFormativo = '') {
+export async function upsertAprendices(
+  numeroFicha,
+  aprendices,
+  programaFormativo = '',
+  centroId = null
+) {
   const supabase = requireClient();
   const cleanFicha = String(numeroFicha ?? '').trim();
   const cleanPrograma = String(programaFormativo ?? '').trim();
+  const numericCentroId = centroId ? Number(centroId) : null;
 
   if (!cleanFicha) throw new Error('Ingresa el número de Ficha.');
 
@@ -142,6 +237,9 @@ export async function upsertAprendices(numeroFicha, aprendices, programaFormativ
     };
     if (cleanPrograma) {
       record.programa_formativo = cleanPrograma;
+    }
+    if (numericCentroId) {
+      record.centro_id = numericCentroId;
     }
     uniqueMap.set(doc, record);
   }
@@ -245,6 +343,24 @@ export async function updateFichaPrograma(numeroFicha, programaFormativo) {
     programaFormativo,
   });
   return result.programaFormativo;
+}
+
+/**
+ * Asigna o cambia la Sede (centro_id) para todos los aprendices de una Ficha.
+ */
+export async function updateFichaSede(numeroFicha, centroId) {
+  const supabase = requireClient();
+  const cleanFicha = String(numeroFicha ?? '').trim();
+  if (!cleanFicha) throw new Error('Selecciona una Ficha válida.');
+
+  const numericCentroId = centroId ? Number(centroId) : null;
+  const { error } = await supabase
+    .from('aprendices')
+    .update({ centro_id: numericCentroId })
+    .eq('numero_ficha', cleanFicha);
+
+  if (error) throw mapSupabaseError(error, 'No se pudo actualizar la sede de la ficha.');
+  return numericCentroId;
 }
 
 /**
@@ -1058,4 +1174,547 @@ export async function deleteExcusa({ excusaId, archivoPath = '' }) {
   if (archivoPath) {
     await supabase.storage.from(EXCUSES_BUCKET).remove([archivoPath]).catch(() => null);
   }
+}
+
+// ============================================================================
+// Módulo de Portería / Vigilantes (Kiosko sin inicio de sesión por token)
+// ============================================================================
+
+function generateSecureToken() {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Obtiene los ingresos de portería de una lista de aprendices en una fecha específica.
+ * Devuelve un mapa { [aprendiz_id]: ingreso }. Si la tabla aún no existe, retorna {}.
+ */
+export async function fetchIngresosPorteriaByFecha(aprendizIds, fecha) {
+  if (!aprendizIds || aprendizIds.length === 0 || !fecha) return {};
+  const supabase = requireClient();
+
+  const result = {};
+  const chunkSize = 200;
+
+  for (let i = 0; i < aprendizIds.length; i += chunkSize) {
+    const chunk = aprendizIds.slice(i, i + chunkSize);
+    const { data, error } = await supabase
+      .from('ingresos_porteria')
+      .select('id, aprendiz_id, fecha, hora_ingreso, punto_acceso')
+      .eq('fecha', fecha)
+      .in('aprendiz_id', chunk);
+
+    if (error) {
+      if (
+        error.code === '42P01' ||
+        String(error.message ?? '').includes('ingresos_porteria')
+      ) {
+        return {};
+      }
+      throw mapSupabaseError(error, 'Error al cargar ingresos de portería.');
+    }
+
+    for (const row of data ?? []) {
+      result[row.aprendiz_id] = row;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Lista los enlaces/tokens de portería configurados (solo Superadmin).
+ */
+export async function fetchPorteriaTokens() {
+  const supabase = requireClient();
+  const { data, error } = await supabase
+    .from('porteria_tokens')
+    .select('id, nombre, centro_id, token, activo, creado_en, ultimo_uso')
+    .order('creado_en', { ascending: false });
+
+  if (error) throw mapSupabaseError(error, 'Error al consultar los enlaces de portería.');
+  return data ?? [];
+}
+
+/**
+ * Crea un nuevo enlace de portería con llave secreta única (solo Superadmin).
+ */
+export async function createPorteriaToken(nombre = 'Portería Principal', centroId = null) {
+  const supabase = requireClient();
+  const cleanNombre = String(nombre ?? '').trim() || 'Portería Principal';
+  const token = generateSecureToken();
+  const payload = { nombre: cleanNombre, token, activo: true };
+  if (centroId) {
+    payload.centro_id = Number(centroId);
+  }
+
+  const { data, error } = await supabase
+    .from('porteria_tokens')
+    .insert(payload)
+    .select('id, nombre, centro_id, token, activo, creado_en, ultimo_uso')
+    .single();
+
+  if (error) throw mapSupabaseError(error, 'No se pudo crear el enlace de portería.');
+  return data;
+}
+
+/**
+ * Regenera la llave secreta de un enlace de portería (revoca el anterior al instante).
+ */
+export async function regeneratePorteriaToken(id) {
+  const supabase = requireClient();
+  const nextToken = generateSecureToken();
+
+  const { data, error } = await supabase
+    .from('porteria_tokens')
+    .update({ token: nextToken, activo: true })
+    .eq('id', id)
+    .select('id, nombre, token, activo, creado_en, ultimo_uso')
+    .single();
+
+  if (error) throw mapSupabaseError(error, 'No se pudo regenerar la llave de portería.');
+  return data;
+}
+
+/**
+ * Activa o desactiva un enlace de portería sin eliminarlo.
+ */
+export async function togglePorteriaToken(id, activo) {
+  const supabase = requireClient();
+  const { data, error } = await supabase
+    .from('porteria_tokens')
+    .update({ activo: Boolean(activo) })
+    .eq('id', id)
+    .select('id, nombre, token, activo, creado_en, ultimo_uso')
+    .single();
+
+  if (error) throw mapSupabaseError(error, 'No se pudo actualizar el estado del enlace.');
+  return data;
+}
+
+/**
+ * Elimina un enlace de portería permanentemente.
+ */
+export async function deletePorteriaToken(id) {
+  const supabase = requireClient();
+  const { error } = await supabase.from('porteria_tokens').delete().eq('id', id);
+  if (error) throw mapSupabaseError(error, 'No se pudo eliminar el enlace de portería.');
+}
+
+/**
+ * Valida un token de portería desde el modo Kiosko (sin inicio de sesión).
+ */
+export async function validatePorteriaToken(token) {
+  const supabase = requireClient();
+  const { data, error } = await supabase.rpc('validar_token_porteria', {
+    p_token: String(token ?? '').trim(),
+  });
+
+  if (error) throw mapSupabaseError(error, 'Error al validar el enlace de portería.');
+  return data || { valid: false };
+}
+
+/**
+ * Registra el ingreso de un aprendiz desde la pantalla de Portería.
+ */
+export async function registrarIngresoPorteria(token, documento, puntoAcceso = null) {
+  const supabase = requireClient();
+  const payload = {
+    p_token: String(token ?? '').trim(),
+    p_documento: String(documento ?? '').trim(),
+  };
+  if (puntoAcceso) {
+    payload.p_punto_acceso = String(puntoAcceso).trim();
+  }
+  const { data, error } = await supabase.rpc('registrar_ingreso_porteria', payload);
+
+  if (error) throw mapSupabaseError(error, 'Error al registrar el ingreso en portería.');
+  return data;
+}
+
+/**
+ * Obtiene los últimos ingresos registrados hoy en portería para la vista del vigilante.
+ */
+export async function fetchUltimosIngresosPorteria(token, limit = 8) {
+  const supabase = requireClient();
+  const { data, error } = await supabase.rpc('obtener_ultimos_ingresos_porteria', {
+    p_token: String(token ?? '').trim(),
+    p_limit: limit,
+  });
+
+  if (error) throw mapSupabaseError(error, 'Error al cargar los últimos ingresos.');
+  return data || { valid: false, items: [], total_hoy: 0 };
+}
+
+/**
+ * Obtiene el reporte completo de ingresos de portería para una fecha dada (solo administradores),
+ * incluyendo los datos del aprendiz (documento, nombre, ficha, programa formativo y sede).
+ */
+export async function fetchReportePorteriaByFecha(fecha) {
+  if (!fecha) return [];
+  const supabase = requireClient();
+
+  const pageSize = 1000;
+  let from = 0;
+  const allRows = [];
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('ingresos_porteria')
+      .select(
+        'id, aprendiz_id, fecha, hora_ingreso, punto_acceso, creado_en, aprendices!inner(id, documento, nombre, numero_ficha, programa_formativo, centro_id)'
+      )
+      .eq('fecha', fecha)
+      .order('hora_ingreso', { ascending: false })
+      .range(from, from + pageSize - 1);
+
+    if (error) throw mapSupabaseError(error, 'Error al cargar el reporte de portería.');
+
+    const rows = data ?? [];
+    for (const row of rows) {
+      const aprendiz = Array.isArray(row.aprendices) ? row.aprendices[0] : row.aprendices;
+      if (!aprendiz) continue;
+      allRows.push({
+        id: row.id,
+        aprendiz_id: row.aprendiz_id,
+        fecha: row.fecha,
+        hora_ingreso: row.hora_ingreso,
+        punto_acceso: row.punto_acceso || 'Portería SENA',
+        creado_en: row.creado_en,
+        documento: aprendiz.documento,
+        nombre: aprendiz.nombre,
+        numero_ficha: String(aprendiz.numero_ficha ?? '').trim() || 'Sin ficha',
+        programa_formativo: String(aprendiz.programa_formativo ?? '').trim() || '',
+        centro_id: aprendiz.centro_id ?? null,
+      });
+    }
+
+    if (rows.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return allRows;
+}
+
+// ============================================================================
+// Módulo de Permisos de Salida (solicitud, aprobación, soporte y Portería)
+// ============================================================================
+
+const PERMISOS_SALIDA_BUCKET = 'permisos-salida';
+
+async function uploadPermisoSalidaArchivo(documento, file) {
+  const { ext, mime } = validateExcusaFile(file);
+  const supabase = requireClient();
+  const cleanDoc = String(documento ?? '').replace(/\D/g, '');
+  if (cleanDoc.length < 6 || cleanDoc.length > 12) {
+    throw new Error('Número de documento inválido para adjuntar soporte.');
+  }
+
+  const randomSuffix = Math.random().toString(36).slice(2, 10);
+  const uniqueName = `${Date.now()}-${randomSuffix}.${ext}`;
+  const archivoPath = `${cleanDoc}/${uniqueName}`;
+
+  const { error } = await supabase.storage.from(PERMISOS_SALIDA_BUCKET).upload(archivoPath, file, {
+    upsert: false,
+    contentType: mime,
+  });
+
+  if (error) {
+    throw mapSupabaseError(error, 'No se pudo subir el soporte del permiso de salida.');
+  }
+
+  return {
+    archivoPath,
+    archivoNombre: String(file.name || uniqueName).slice(0, 180),
+    archivoMime: mime,
+    archivoSize: file.size,
+  };
+}
+
+/**
+ * Solicita un permiso de salida desde el Portal Aprendiz (RPC SECURITY DEFINER).
+ */
+export async function registrarPermisoSalidaAprendiz({
+  documento,
+  fecha,
+  horaSalida = '',
+  motivo,
+  file = null,
+}) {
+  const supabase = requireClient();
+  const cleanDoc = String(documento ?? '').replace(/\D/g, '');
+  if (cleanDoc.length < 6 || cleanDoc.length > 12) {
+    throw new Error('Ingresa un número de documento válido de 6 a 12 dígitos.');
+  }
+  const cleanMotivo = String(motivo ?? '').trim();
+  if (cleanMotivo.length < 5) {
+    throw new Error('Escribe el motivo del permiso de salida (mínimo 5 caracteres).');
+  }
+
+  let uploaded = null;
+  if (file) {
+    uploaded = await uploadPermisoSalidaArchivo(cleanDoc, file);
+  }
+
+  const normalizedTime = horaSalida && /^\d{2}:\d{2}/.test(horaSalida) ? horaSalida : null;
+
+  const { data, error } = await supabase.rpc('registrar_permiso_salida_aprendiz', {
+    p_documento: cleanDoc,
+    p_fecha: fecha || null,
+    p_hora_salida: normalizedTime,
+    p_motivo: cleanMotivo,
+    p_archivo_path: uploaded?.archivoPath ?? null,
+    p_archivo_nombre: uploaded?.archivoNombre ?? null,
+    p_archivo_mime: uploaded?.archivoMime ?? null,
+    p_archivo_size: uploaded?.archivoSize ?? null,
+  });
+
+  if (error) throw mapSupabaseError(error, 'No se pudo enviar la solicitud de permiso de salida.');
+  if (!data?.ok) {
+    throw new Error(data?.mensaje || 'No se pudo registrar el permiso de salida.');
+  }
+  return data;
+}
+
+/**
+ * Consulta los permisos de salida recientes de un aprendiz (Portal Aprendiz).
+ */
+export async function consultarPermisosSalidaAprendiz(documento, limit = 10) {
+  const supabase = requireClient();
+  const cleanDoc = String(documento ?? '').replace(/\D/g, '');
+  if (cleanDoc.length < 6 || cleanDoc.length > 12) return [];
+
+  const { data, error } = await supabase.rpc('consultar_permisos_salida_aprendiz', {
+    p_documento: cleanDoc,
+    p_limit: limit,
+  });
+
+  if (error) return [];
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+/**
+ * Permite a un administrador subir o registrar un permiso de salida directamente (aprobado por defecto).
+ */
+export async function createPermisoSalidaAdmin({
+  aprendizId,
+  documento,
+  fecha,
+  horaSalida = '',
+  motivo,
+  estado = 'Aprobado',
+  observacion = '',
+  autorizadoPor = '',
+  file = null,
+}) {
+  const supabase = requireClient();
+  if (!aprendizId) throw new Error('Selecciona un aprendiz válido.');
+  const cleanMotivo = String(motivo ?? '').trim();
+  if (cleanMotivo.length < 5) {
+    throw new Error('Escribe el motivo del permiso de salida (mínimo 5 caracteres).');
+  }
+
+  let uploaded = null;
+  if (file) {
+    uploaded = await uploadPermisoSalidaArchivo(documento, file);
+  }
+
+  const normalizedEstado = ['Pendiente', 'Aprobado', 'Denegado'].includes(estado)
+    ? estado
+    : 'Aprobado';
+  const normalizedTime = horaSalida && /^\d{2}:\d{2}/.test(horaSalida) ? horaSalida : null;
+  const cleanObs = String(observacion ?? '').trim();
+
+  const payload = {
+    aprendiz_id: aprendizId,
+    fecha: fecha || undefined,
+    hora_salida_autorizada: normalizedTime,
+    motivo: cleanMotivo,
+    estado: normalizedEstado,
+    archivo_path: uploaded?.archivoPath ?? null,
+    archivo_nombre: uploaded?.archivoNombre ?? null,
+    archivo_mime: uploaded?.archivoMime ?? null,
+    archivo_size: uploaded?.archivoSize ?? null,
+    observacion_admin: cleanObs || null,
+    autorizado_por:
+      normalizedEstado === 'Pendiente' ? null : String(autorizadoPor ?? '').trim() || null,
+    autorizado_en: normalizedEstado === 'Pendiente' ? null : new Date().toISOString(),
+  };
+
+  const { data, error } = await supabase
+    .from('permisos_salida')
+    .insert(payload)
+    .select(
+      'id, aprendiz_id, fecha, hora_salida_autorizada, motivo, estado, archivo_path, archivo_nombre, archivo_mime, archivo_size, observacion_admin, autorizado_por, autorizado_en, hora_salida_real, punto_salida, salida_registrada_en, creado_en'
+    )
+    .single();
+
+  if (error) throw mapSupabaseError(error, 'No se pudo guardar el permiso de salida.');
+  return data;
+}
+
+/**
+ * Busca aprendices por documento o nombre (para subir un permiso de salida rápidamente desde Admin).
+ */
+export async function searchAprendicesQuick(query, limit = 15) {
+  const supabase = requireClient();
+  const clean = String(query ?? '').trim();
+  if (clean.length < 2) return [];
+
+  const onlyDigits = clean.replace(/\D/g, '');
+  let req = supabase
+    .from('aprendices')
+    .select('id, documento, nombre, numero_ficha, programa_formativo')
+    .limit(limit);
+
+  if (onlyDigits.length >= 3 && onlyDigits === clean) {
+    req = req.ilike('documento', `%${onlyDigits}%`);
+  } else {
+    req = req.or(`nombre.ilike.%${clean}%,documento.ilike.%${clean}%,numero_ficha.ilike.%${clean}%`);
+  }
+
+  const { data, error } = await req.order('nombre', { ascending: true });
+  if (error) throw mapSupabaseError(error, 'Error al buscar aprendices.');
+  return data ?? [];
+}
+
+/**
+ * Lista los permisos de salida para administradores (con filtros opcionales por fecha y estado).
+ */
+export async function fetchPermisosSalidaAdmin({ fecha = '', estado = 'Todos' } = {}) {
+  const supabase = requireClient();
+  let query = supabase
+    .from('permisos_salida')
+    .select(
+      'id, aprendiz_id, fecha, hora_salida_autorizada, motivo, estado, archivo_path, archivo_nombre, archivo_mime, archivo_size, observacion_admin, autorizado_por, autorizado_en, hora_salida_real, punto_salida, salida_registrada_en, creado_en, aprendices!inner(id, documento, nombre, numero_ficha, programa_formativo, centro_id)'
+    )
+    .order('fecha', { ascending: false })
+    .order('creado_en', { ascending: false })
+    .limit(300);
+
+  if (fecha) {
+    query = query.eq('fecha', fecha);
+  }
+  if (estado && estado !== 'Todos') {
+    query = query.eq('estado', estado);
+  }
+
+  const { data, error } = await query;
+  if (error) throw mapSupabaseError(error, 'Error al cargar los permisos de salida.');
+
+  return (data ?? []).map((row) => {
+    const aprendiz = Array.isArray(row.aprendices) ? row.aprendices[0] : row.aprendices;
+    return {
+      ...row,
+      documento: aprendiz?.documento || '',
+      nombre: aprendiz?.nombre || '',
+      numero_ficha: String(aprendiz?.numero_ficha ?? '').trim() || 'Sin ficha',
+      programa_formativo: String(aprendiz?.programa_formativo ?? '').trim() || '',
+      centro_id: aprendiz?.centro_id ?? null,
+    };
+  });
+}
+
+/**
+ * Cuenta los permisos de salida pendientes de aprobación (badge en navegación).
+ */
+export async function fetchPendingPermisosSalidaCount() {
+  const supabase = requireClient();
+  const { count, error } = await supabase
+    .from('permisos_salida')
+    .select('id', { count: 'exact', head: true })
+    .eq('estado', 'Pendiente');
+
+  if (error) return 0;
+  return count ?? 0;
+}
+
+/**
+ * Aprueba, deniega o devuelve a pendiente un permiso de salida.
+ */
+export async function revisarPermisoSalida({
+  permisoId,
+  estado,
+  observacion = '',
+  autorizadoPor = '',
+}) {
+  const supabase = requireClient();
+  if (!permisoId) throw new Error('Permiso no válido.');
+  if (!['Aprobado', 'Denegado', 'Pendiente'].includes(estado)) {
+    throw new Error('Estado inválido.');
+  }
+
+  const cleanObs = String(observacion ?? '').trim();
+  const { data, error } = await supabase
+    .from('permisos_salida')
+    .update({
+      estado,
+      observacion_admin: cleanObs || null,
+      autorizado_por: estado === 'Pendiente' ? null : String(autorizadoPor ?? '').trim() || null,
+      autorizado_en: estado === 'Pendiente' ? null : new Date().toISOString(),
+    })
+    .eq('id', permisoId)
+    .select(
+      'id, aprendiz_id, fecha, hora_salida_autorizada, motivo, estado, observacion_admin, autorizado_por, autorizado_en, hora_salida_real, punto_salida'
+    )
+    .single();
+
+  if (error) throw mapSupabaseError(error, 'No se pudo actualizar el permiso de salida.');
+  return data;
+}
+
+/**
+ * Obtiene un enlace firmado temporal para ver/descargar el soporte de un permiso de salida.
+ */
+export async function getPermisoSalidaSignedUrl(archivoPath, expiresInSeconds = 300) {
+  const supabase = requireClient();
+  if (!archivoPath) throw new Error('Este permiso no tiene soporte adjunto.');
+
+  const { data, error } = await supabase.storage
+    .from(PERMISOS_SALIDA_BUCKET)
+    .createSignedUrl(archivoPath, expiresInSeconds);
+
+  if (error || !data?.signedUrl) {
+    throw mapSupabaseError(error, 'No se pudo generar el enlace seguro del soporte.');
+  }
+  return data.signedUrl;
+}
+
+/**
+ * Elimina un permiso de salida y su soporte en Storage si existe.
+ */
+export async function deletePermisoSalida({ permisoId, archivoPath = '' }) {
+  const supabase = requireClient();
+  if (!permisoId) throw new Error('Permiso no válido.');
+
+  const { error } = await supabase.from('permisos_salida').delete().eq('id', permisoId);
+  if (error) throw mapSupabaseError(error, 'No se pudo eliminar el permiso de salida.');
+
+  if (archivoPath) {
+    await supabase.storage.from(PERMISOS_SALIDA_BUCKET).remove([archivoPath]).catch(() => null);
+  }
+}
+
+/**
+ * Verifica en Portería si el aprendiz tiene un permiso de salida aprobado hoy y registra su salida.
+ */
+export async function verificarSalidaPorteria(token, documento, puntoAcceso = null) {
+  const supabase = requireClient();
+  const payload = {
+    p_token: String(token ?? '').trim(),
+    p_documento: String(documento ?? '').trim(),
+  };
+  if (puntoAcceso) {
+    payload.p_punto_acceso = String(puntoAcceso).trim();
+  }
+  const { data, error } = await supabase.rpc('verificar_salida_porteria', payload);
+  if (error) throw mapSupabaseError(error, 'Error al verificar el permiso de salida.');
+  return data;
 }

@@ -30,12 +30,17 @@ import {
 } from '../utils/documentParser.js';
 
 export default function ImportarFichaView({
+  sedes = [],
+  selectedSedeId = 'ALL',
   fichas,
   onImportCompleted,
   notify,
   isSupabaseReady,
   onOpenConfig,
 }) {
+  const [sedeId, setSedeId] = useState(
+    selectedSedeId && selectedSedeId !== 'ALL' ? String(selectedSedeId) : ''
+  );
   const [numeroFicha, setNumeroFicha] = useState('');
   const [programaFormativo, setProgramaFormativo] = useState('');
   const [inputMode, setInputMode] = useState('archivo'); // 'archivo' | 'pegar' | 'manual'
@@ -228,7 +233,8 @@ export default function ImportarFichaView({
       await upsertAprendices(
         numeroFicha.trim(),
         [{ documento: doc, nombre }],
-        programaFormativo.trim()
+        programaFormativo.trim(),
+        sedeId || null
       );
       setManualDoc('');
       setManualNombre('');
@@ -237,7 +243,7 @@ export default function ImportarFichaView({
         title: 'Aprendiz guardado',
         message: `${nombre} fue registrado en la ficha ${numeroFicha.trim()}.`,
       });
-      onImportCompleted({ ficha: numeroFicha.trim() });
+      onImportCompleted({ ficha: numeroFicha.trim(), sedeId: sedeId || null });
     } catch (err) {
       notify({ type: 'error', title: 'Error al guardar', message: err.message });
     } finally {
@@ -300,7 +306,8 @@ export default function ImportarFichaView({
       const saved = await upsertAprendices(
         numeroFicha.trim(),
         formattedPayload,
-        programaFormativo.trim()
+        programaFormativo.trim(),
+        sedeId || null
       );
       setPreviewRows([]);
       notify({
@@ -308,7 +315,7 @@ export default function ImportarFichaView({
         title: 'Ficha guardada en Supabase',
         message: `Se registraron/actualizaron ${saved.length} aprendices en la ficha ${numeroFicha.trim()}.`,
       });
-      onImportCompleted({ ficha: numeroFicha.trim() });
+      onImportCompleted({ ficha: numeroFicha.trim(), sedeId: sedeId || null });
     } catch (err) {
       notify({ type: 'error', title: 'Error al guardar en Supabase', message: err.message });
     } finally {
@@ -332,11 +339,31 @@ export default function ImportarFichaView({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {/* Sede */}
+          <div>
+            <label htmlFor="import-sede-select" className="mb-1.5 block text-sm font-semibold text-slate-800">
+              1. Sede
+            </label>
+            <select
+              id="import-sede-select"
+              value={sedeId}
+              onChange={(e) => setSedeId(e.target.value)}
+              className="min-h-[46px] w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+            >
+              <option value="">Selecciona Sede (opcional)...</option>
+              {sedes.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Número de Ficha */}
           <div>
             <label htmlFor="import-ficha-input" className="mb-1.5 block text-sm font-semibold text-slate-800">
-              1. Número de Ficha
+              2. Número de Ficha
             </label>
             <input
               id="import-ficha-input"
@@ -379,7 +406,7 @@ export default function ImportarFichaView({
               htmlFor="import-programa-input"
               className="mb-1.5 block text-sm font-semibold text-slate-800"
             >
-              2. Nombre del Programa Formativo
+              3. Nombre del Programa Formativo
             </label>
             <input
               id="import-programa-input"

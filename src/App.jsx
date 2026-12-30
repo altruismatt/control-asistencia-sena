@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Building2,
   Database,
+  DoorOpen,
   Eye,
   FileCheck2,
   FileUp,
@@ -18,7 +20,9 @@ import AuthLoginView from './components/AuthLoginView.jsx';
 import BrandMark from './components/BrandMark.jsx';
 import GuiaUsuarioView from './components/GuiaUsuarioView.jsx';
 import PermisosManager from './components/PermisosManager.jsx';
+import PorteriaKioskView from './components/PorteriaKioskView.jsx';
 import ResetPasswordView from './components/ResetPasswordView.jsx';
+import SedesManager from './components/SedesManager.jsx';
 import SupabaseConfigModal from './components/SupabaseConfigModal.jsx';
 import ToastContainer from './components/ToastContainer.jsx';
 import { getSupabaseClient, getSupabaseConfig } from './lib/supabaseClient.js';
@@ -28,10 +32,14 @@ import {
   fetchAsistenciasByFecha,
   fetchExcusasByAprendicesAndFecha,
   fetchFichas,
+  fetchIngresosPorteriaByFecha,
   fetchPendingExcusasCount,
+  fetchPendingPermisosSalidaCount,
+  fetchSedes,
   getCurrentUserSession,
   signOutUser,
   updateFichaPrograma,
+  updateFichaSede,
   upsertAsistencia,
 } from './services/attendanceService.js';
 import { parseAuthCallbackParams } from './utils/authUrl.js';
@@ -39,16 +47,35 @@ import { getCurrentLocalTime, getTodayLocalISO } from './utils/dateUtils.js';
 
 const ImportarFichaView = lazy(() => import('./components/ImportarFichaView.jsx'));
 const ExcusasView = lazy(() => import('./components/ExcusasView.jsx'));
+const ReportePorteriaView = lazy(() => import('./components/ReportePorteriaView.jsx'));
+const PermisosSalidaView = lazy(() => import('./components/PermisosSalidaView.jsx'));
 
 const STORAGE_FICHA_KEY = 'sena_selected_ficha';
+const STORAGE_SEDE_KEY = 'sena_selected_sede';
 
 const BASE_ADMIN_NAV = [
   { id: 'asistencia', label: 'Asistencia', icon: ListChecks },
-  { id: 'cargar', label: 'Cargar Ficha', icon: FileUp },
+  { id: 'porteria', label: 'Reporte Portería', mobileLabel: 'Portería', icon: DoorOpen },
+  { id: 'salidas', label: 'Permisos Salida', mobileLabel: 'Salidas', icon: LogOut },
+  { id: 'cargar', label: 'Cargar Ficha', mobileLabel: 'Cargar', icon: FileUp },
+  { id: 'sedes', label: 'Sedes', icon: Building2 },
   { id: 'excusas', label: 'Excusas', icon: FileCheck2 },
 ];
 
 export default function App() {
+  const porteriaToken =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('porteria')?.trim() || ''
+      : '';
+
+  if (porteriaToken) {
+    return <PorteriaKioskView token={porteriaToken} />;
+  }
+
+  return <MainApp />;
+}
+
+function MainApp() {
   const initialAuthCallback = useMemo(() => {
     if (typeof window === 'undefined') {
       return { isRecovery: false, hasError: false, errorCode: '', errorMessage: '' };
@@ -80,6 +107,12 @@ export default function App() {
     documento: '',
   });
 
+  const [sedes, setSedes] = useState([]);
+  const [loadingSedes, setLoadingSedes] = useState(false);
+  const [selectedSedeId, setSelectedSedeId] = useState(
+    () => window.localStorage.getItem(STORAGE_SEDE_KEY) || 'ALL'
+  );
+
   const [fichas, setFichas] = useState([]);
   const [loadingFichas, setLoadingFichas] = useState(false);
   const [selectedFicha, setSelectedFicha] = useState(
@@ -90,7 +123,9 @@ export default function App() {
   const [aprendices, setAprendices] = useState([]);
   const [attendanceMap, setAttendanceMap] = useState({});
   const [excusasMap, setExcusasMap] = useState({});
+  const [porteriaMap, setPorteriaMap] = useState({});
   const [pendingExcusasCount, setPendingExcusasCount] = useState(0);
+  const [pendingSalidasCount, setPendingSalidasCount] = useState(0);
   const [savingMap, setSavingMap] = useState({});
   const [loadingAttendance, setLoadingAttendance] = useState(false);
 
@@ -138,6 +173,11 @@ export default function App() {
   );
 
   // Sincronizar selección en localStorage
+  useEffect(() => {
+    if (selectedSedeId) window.localStorage.setItem(STORAGE_SEDE_KEY, selectedSedeId);
+    else window.localStorage.removeItem(STORAGE_SEDE_KEY);
+  }, [selectedSedeId]);
+
   useEffect(() => {
     if (selectedFicha) {
       window.localStorage.setItem(STORAGE_FICHA_KEY, selectedFicha);
@@ -240,9 +280,36 @@ export default function App() {
     refreshUserSession,
   ]);
 
-  // Cargar Centros removidos (solo se cargan Fichas directamente para Administrador / Superadmin)
+  // Cargar Sedes
+  const loadSedes = useCallback(async () => {
+    if (!getSupabaseConfig().isConfigured || !isAdminRole) {
+      setSedes([]);
+      return [];
+    }
+    setLoadingSedes(true);
+    try {
+      const list = await fetchSedes();
+      setSedes(list);
+      setSelectedSedeId((current) => {
+        if (!current || current === 'ALL') return 'ALL';
+        return list.some((s) => String(s.id) === String(current)) ? current : 'ALL';
+      });
+      return list;
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Error al cargar sedes',
+        message: err.message,
+      });
+      return [];
+    } finally {
+      setLoadingSedes(false);
+    }
+  }, [isAdminRole, notify]);
+
+  // Cargar Fichas filtradas por Sede seleccionada
   const loadFichas = useCallback(
-    async (preferredFicha) => {
+    async (preferredFicha, overrideSedeId) => {
       if (!getSupabaseConfig().isConfigured || !isAdminRole) {
         setFichas([]);
         setSelectedFicha('');
@@ -251,9 +318,11 @@ export default function App() {
         return [];
       }
 
+      const effectiveSede = overrideSedeId !== undefined ? overrideSedeId : selectedSedeId;
+
       setLoadingFichas(true);
       try {
-        const list = await fetchFichas();
+        const list = await fetchFichas(effectiveSede);
         setFichas(list);
 
         setSelectedFicha((current) => {
@@ -276,7 +345,7 @@ export default function App() {
         setLoadingFichas(false);
       }
     },
-    [isAdminRole, notify]
+    [isAdminRole, notify, selectedSedeId]
   );
 
   // Cargar Aprendices y Asistencias del día para Ficha + Fecha
@@ -286,6 +355,7 @@ export default function App() {
         setAprendices([]);
         setAttendanceMap({});
         setExcusasMap({});
+        setPorteriaMap({});
         return;
       }
 
@@ -297,13 +367,15 @@ export default function App() {
         if (students.length === 0) {
           setAttendanceMap({});
           setExcusasMap({});
+          setPorteriaMap({});
           return;
         }
 
         const studentIds = students.map((s) => s.id);
-        const [records, excusasDelDia] = await Promise.all([
+        const [records, excusasDelDia, porteriaDelDia] = await Promise.all([
           fetchAsistenciasByFecha(studentIds, fecha),
           fetchExcusasByAprendicesAndFecha(studentIds, fecha),
+          fetchIngresosPorteriaByFecha(studentIds, fecha),
         ]);
 
         const nextMap = {};
@@ -312,6 +384,7 @@ export default function App() {
         }
         setAttendanceMap(nextMap);
         setExcusasMap(excusasDelDia);
+        setPorteriaMap(porteriaDelDia);
       } catch (err) {
         notify({
           type: 'error',
@@ -328,10 +401,15 @@ export default function App() {
   const loadPendingExcusasCount = useCallback(async () => {
     if (!getSupabaseConfig().isConfigured || !isAdminRole) {
       setPendingExcusasCount(0);
+      setPendingSalidasCount(0);
       return;
     }
-    const count = await fetchPendingExcusasCount();
-    setPendingExcusasCount(count);
+    const [excusasCount, salidasCount] = await Promise.all([
+      fetchPendingExcusasCount(),
+      fetchPendingPermisosSalidaCount(),
+    ]);
+    setPendingExcusasCount(excusasCount);
+    setPendingSalidasCount(salidasCount);
   }, [isAdminRole]);
 
   useEffect(() => {
@@ -339,7 +417,7 @@ export default function App() {
     let active = true;
     const timer = setTimeout(() => {
       if (active) {
-        loadFichas();
+        loadSedes();
         loadPendingExcusasCount();
       }
     }, 0);
@@ -347,7 +425,21 @@ export default function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, [configState.isConfigured, isAdminRole, loadFichas, loadPendingExcusasCount]);
+  }, [configState.isConfigured, isAdminRole, loadSedes, loadPendingExcusasCount]);
+
+  useEffect(() => {
+    if (!configState.isConfigured || !isAdminRole) return undefined;
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) {
+        loadFichas();
+      }
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [configState.isConfigured, isAdminRole, selectedSedeId, loadFichas]);
 
   useEffect(() => {
     if (!configState.isConfigured || !isAdminRole || !selectedFicha || !selectedDate) {
@@ -375,6 +467,7 @@ export default function App() {
       setAprendices([]);
       setAttendanceMap({});
       setExcusasMap({});
+      setPorteriaMap({});
     }
   };
 
@@ -499,6 +592,28 @@ export default function App() {
     }
   };
 
+  const handleUpdateFichaSede = async (nextSedeId) => {
+    if (!selectedFicha) return;
+    try {
+      const savedCentroId = await updateFichaSede(selectedFicha, nextSedeId || null);
+      const sedeObj = sedes.find((s) => String(s.id) === String(savedCentroId));
+      notify({
+        type: 'success',
+        title: 'Sede actualizada',
+        message: sedeObj
+          ? `La ficha ${selectedFicha} quedó asignada a ${sedeObj.nombre}.`
+          : `Se quitó la sede de la ficha ${selectedFicha}.`,
+      });
+      await loadFichas(selectedFicha);
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Error al asignar sede',
+        message: err.message,
+      });
+    }
+  };
+
   const handleFichaUpdated = async (nextFichaNumber) => {
     const updatedFichas = (await loadFichas(nextFichaNumber)) || [];
     const exists = updatedFichas.some((f) => f.numero_ficha === nextFichaNumber);
@@ -524,8 +639,12 @@ export default function App() {
     }
   };
 
-  const handleImportCompleted = async ({ ficha }) => {
-    await loadFichas(ficha);
+  const handleImportCompleted = async ({ ficha, sedeId }) => {
+    const targetSede = sedeId ? String(sedeId) : selectedSedeId;
+    if (sedeId && selectedSedeId !== 'ALL' && String(selectedSedeId) !== String(sedeId)) {
+      setSelectedSedeId(String(sedeId));
+    }
+    await loadFichas(ficha, targetSede);
     setSelectedFicha(ficha);
     await loadAttendanceData(ficha, selectedDate);
     setActiveTab('asistencia');
@@ -663,6 +782,17 @@ export default function App() {
                         }`}
                       >
                         {pendingExcusasCount}
+                      </span>
+                    )}
+                    {item.id === 'salidas' && pendingSalidasCount > 0 && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none font-bold tabular-nums ${
+                          isActive
+                            ? 'bg-white text-emerald-800'
+                            : 'bg-indigo-100 text-indigo-900'
+                        }`}
+                      >
+                        {pendingSalidasCount}
                       </span>
                     )}
                   </button>
@@ -852,6 +982,10 @@ export default function App() {
           <>
             {activeTab === 'asistencia' && (
               <AsistenciaView
+                sedes={sedes}
+                selectedSedeId={selectedSedeId}
+                onSelectSede={setSelectedSedeId}
+                onUpdateFichaSede={handleUpdateFichaSede}
                 fichas={fichas}
                 selectedFicha={selectedFicha}
                 onSelectFicha={handleSelectFicha}
@@ -860,6 +994,7 @@ export default function App() {
                 aprendices={aprendices}
                 attendanceMap={attendanceMap}
                 excusasMap={excusasMap}
+                porteriaMap={porteriaMap}
                 savingMap={savingMap}
                 loadingData={loadingAttendance || loadingFichas}
                 onMarkStatus={handleMarkStatus}
@@ -874,6 +1009,34 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'porteria' && (
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-slate-200 bg-white">
+                    <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+                  </div>
+                }
+              >
+                <ReportePorteriaView sedes={sedes} notify={notify} />
+              </Suspense>
+            )}
+
+            {activeTab === 'salidas' && (
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-slate-200 bg-white">
+                    <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+                  </div>
+                }
+              >
+                <PermisosSalidaView
+                  reviewerEmail={userSession.email}
+                  onPermisosChanged={loadPendingExcusasCount}
+                  notify={notify}
+                />
+              </Suspense>
+            )}
+
             {activeTab === 'cargar' && (
               <Suspense
                 fallback={
@@ -883,6 +1046,8 @@ export default function App() {
                 }
               >
                 <ImportarFichaView
+                  sedes={sedes}
+                  selectedSedeId={selectedSedeId}
                   fichas={fichas}
                   onImportCompleted={handleImportCompleted}
                   notify={notify}
@@ -890,6 +1055,22 @@ export default function App() {
                   onOpenConfig={() => setIsConfigOpen(true)}
                 />
               </Suspense>
+            )}
+
+            {activeTab === 'sedes' && (
+              <SedesManager
+                sedes={sedes}
+                selectedSedeId={selectedSedeId}
+                onSelectSede={setSelectedSedeId}
+                onSedesChanged={loadSedes}
+                onUseSede={(sedeId) => {
+                  setSelectedSedeId(sedeId);
+                  setActiveTab('asistencia');
+                }}
+                loading={loadingSedes}
+                onRefresh={loadSedes}
+                notify={notify}
+              />
             )}
 
             {activeTab === 'excusas' && (
@@ -917,7 +1098,7 @@ export default function App() {
             )}
 
             {activeTab === 'permisos' && isSuperadmin && (
-              <PermisosManager currentEmail={userSession.email} notify={notify} />
+              <PermisosManager currentEmail={userSession.email} sedes={sedes} notify={notify} />
             )}
           </>
         )}
@@ -929,11 +1110,7 @@ export default function App() {
           aria-label="Navegación móvil"
           className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pt-1.5 backdrop-blur-md md:hidden"
         >
-          <div
-            className={`mx-auto grid max-w-md gap-1 ${
-              isSuperadmin ? 'grid-cols-4' : 'grid-cols-3'
-            }`}
-          >
+          <div className="mx-auto flex max-w-lg items-center gap-0.5 overflow-x-auto">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = !showGuide && activeTab === item.id;
@@ -945,7 +1122,7 @@ export default function App() {
                     setShowGuide(false);
                     setActiveTab(item.id);
                   }}
-                  className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
+                  className={`relative flex min-h-[48px] min-w-[60px] flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                     isActive
                       ? 'bg-emerald-50 text-emerald-800'
                       : 'text-slate-500 hover:text-slate-900'
@@ -961,8 +1138,13 @@ export default function App() {
                         {pendingExcusasCount > 99 ? '99+' : pendingExcusasCount}
                       </span>
                     )}
+                    {item.id === 'salidas' && pendingSalidasCount > 0 && (
+                      <span className="absolute -top-1.5 -right-2.5 flex min-w-[16px] items-center justify-center rounded-full bg-indigo-600 px-1 py-0.5 text-[9px] leading-none font-bold text-white tabular-nums">
+                        {pendingSalidasCount > 99 ? '99+' : pendingSalidasCount}
+                      </span>
+                    )}
                   </div>
-                  <span className="max-w-full truncate">{item.label}</span>
+                  <span className="max-w-full truncate">{item.mobileLabel || item.label}</span>
                 </button>
               );
             })}

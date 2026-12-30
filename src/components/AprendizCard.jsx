@@ -1,4 +1,4 @@
-import { Check, Clock3, FileText, Loader2, Undo2, X } from 'lucide-react';
+import { Check, Clock3, DoorOpen, FileText, Loader2, Undo2, X } from 'lucide-react';
 import { formatTimeDisplay } from '../utils/dateUtils.js';
 
 const EXCUSA_PILL_STYLE = {
@@ -53,6 +53,7 @@ export default function AprendizCard({
   aprendiz,
   attendance,
   excusa,
+  porteria,
   savingStatus,
   onMarkStatus,
   onClearStatus,
@@ -61,6 +62,9 @@ export default function AprendizCard({
   const currentStatus = attendance?.estado || null;
   const formattedTime = attendance?.hora_registro
     ? formatTimeDisplay(attendance.hora_registro)
+    : null;
+  const porteriaTime = porteria?.hora_ingreso
+    ? formatTimeDisplay(porteria.hora_ingreso)
     : null;
   const isBusy = Boolean(savingStatus);
   const badgeStyle = currentStatus ? STATUS_DOT[currentStatus] : null;
@@ -88,6 +92,15 @@ export default function AprendizCard({
             <p className="font-mono text-xs font-medium text-slate-500 tabular-nums">
               Doc. {aprendiz.documento}
             </p>
+            {porteriaTime && (
+              <span
+                title={`Ingreso en ${porteria?.punto_acceso || 'Portería'} a las ${porteriaTime}`}
+                className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800 tabular-nums"
+              >
+                <DoorOpen className="h-3 w-3" strokeWidth={1.75} />
+                Portería · {porteriaTime}
+              </span>
+            )}
             {excusa && excusaPillClass && (
               <button
                 type="button"

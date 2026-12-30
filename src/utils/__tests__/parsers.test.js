@@ -18,6 +18,7 @@ import {
 import { formatTimeDisplay, normalizeSearchText } from '../dateUtils.js';
 import {
   buildAsistenciaWorkbook,
+  buildPorteriaWorkbook,
   buildReportRows,
   filterNovedadesRows,
 } from '../exportReport.js';
@@ -268,6 +269,7 @@ describe('dateUtils & exportReport', () => {
 
   it('genera libro Excel completo con hoja de Faltas y Tarde y reporte exclusivo de novedades', async () => {
     const params = {
+      sedeNombre: 'Occidente',
       numeroFicha: '2847192',
       programaFormativo: 'Análisis y Desarrollo de Software',
       fecha: '2026-12-10',
@@ -284,10 +286,16 @@ describe('dateUtils & exportReport', () => {
       excusasMap: {
         2: { estado: 'Pendiente', motivo: 'Cita médica EPS' },
       },
+      porteriaMap: {
+        1: { hora_ingreso: '06:58:00', punto_acceso: 'Portería Principal' },
+      },
     };
 
     const rows = buildReportRows(params);
     expect(filterNovedadesRows(rows)).toHaveLength(2);
+    expect(rows[0].Sede).toBe('Occidente');
+    expect(rows[0]['Ingreso Portería']).toBe('6:58 a. m.');
+    expect(rows[1]['Ingreso Portería']).toBe('Sin ingreso');
 
     const fullWbResult = await buildAsistenciaWorkbook(params, { onlyNovedades: false });
     expect(fullWbResult.workbook.SheetNames).toEqual([
@@ -296,7 +304,7 @@ describe('dateUtils & exportReport', () => {
       'Resumen',
     ]);
     expect(fullWbResult.workbook.Sheets['Asistencia del Día']['!autofilter']).toEqual({
-      ref: 'A1:J4',
+      ref: 'A1:L4',
     });
 
     const novedadesSheetRows = XLSX.utils.sheet_to_json(
@@ -310,5 +318,40 @@ describe('dateUtils & exportReport', () => {
     const onlyNovedadesResult = await buildAsistenciaWorkbook(params, { onlyNovedades: true });
     expect(onlyNovedadesResult.fileName).toBe('Faltas_y_Tarde_Ficha_2847192_2026-12-10.xlsx');
     expect(onlyNovedadesResult.workbook.SheetNames).toEqual(['Faltas y Tarde']);
+  });
+
+  it('genera libro Excel del Reporte de Portería agrupado y con hoja Resumen por Ficha', async () => {
+    const res = await buildPorteriaWorkbook({
+      fecha: '2026-12-16',
+      registros: [
+        {
+          id: 1,
+          numero_ficha: '2847192',
+          programa_formativo: 'ADSO',
+          punto_acceso: 'Portería Occidente',
+          fecha: '2026-12-16',
+          documento: '1002345678',
+          nombre: 'Juan Perez',
+          hora_ingreso: '06:58:00',
+        },
+        {
+          id: 2,
+          numero_ficha: '2990001',
+          programa_formativo: 'Gestión Administrativa',
+          punto_acceso: 'Portería CLEM',
+          fecha: '2026-12-16',
+          documento: '1009998877',
+          nombre: 'Ana Gomez',
+          hora_ingreso: '07:05:00',
+        },
+      ],
+    });
+
+    expect(res.fileName).toBe('Reporte_Porteria_2026-12-16.xlsx');
+    expect(res.workbook.SheetNames).toEqual(['Ingresos Portería', 'Resumen por Ficha']);
+    const resumen = XLSX.utils.sheet_to_json(res.workbook.Sheets['Resumen por Ficha']);
+    expect(resumen).toHaveLength(2);
+    expect(resumen[0].Ficha).toBe('2847192');
+    expect(resumen[0]['Ingresos en Portería']).toBe(1);
   });
 });

@@ -3,13 +3,11 @@ import {
   ArrowLeft,
   Eye,
   EyeOff,
-  HelpCircle,
   KeyRound,
   Loader2,
   Lock,
   MailCheck,
   Search,
-  SlidersHorizontal,
   UserPlus,
 } from 'lucide-react';
 import {
@@ -37,7 +35,6 @@ export default function AuthLoginView({
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(() => initialFeedback);
-  const [showGuide, setShowGuide] = useState(false);
 
   const switchMode = (nextMode) => {
     setMode(nextMode);
@@ -322,8 +319,8 @@ export default function AuthLoginView({
           )}
         </form>
 
-        {/* Acceso rápido de consulta para aprendiz sin cuenta + config BD */}
-        <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-3.5">
+        {/* Acceso rápido de consulta para aprendiz sin cuenta */}
+        <div className="mt-4 border-t border-slate-100 pt-3.5">
           <button
             type="button"
             onClick={onOpenQuickLookup}
@@ -332,55 +329,7 @@ export default function AuthLoginView({
             <Search className="h-3.5 w-3.5 text-slate-600" strokeWidth={1.75} />
             Soy aprendiz y quiero consultar solo con mi documento
           </button>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={onOpenConfig}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Configurar BD / SQL
-            </button>
-          </div>
         </div>
-      </section>
-
-      {/* Guía primer Superadministrador */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <button
-          type="button"
-          onClick={() => setShowGuide((prev) => !prev)}
-          className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-700"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <HelpCircle className="h-4 w-4 text-slate-500" strokeWidth={1.75} />
-            ¿Cómo activar el primer Superadministrador (quien da permisos)?
-          </span>
-          <span className="text-emerald-700">{showGuide ? 'Ocultar' : 'Ver pasos'}</span>
-        </button>
-
-        {showGuide && (
-          <ol className="mt-3 list-decimal space-y-2 pl-4 text-xs leading-relaxed text-slate-600">
-            <li>
-              Ejecuta el <strong>Script SQL de Migración</strong> actualizado en{' '}
-              <strong>Supabase → SQL Editor</strong> (cópialo en <em>Configurar BD / SQL</em>).
-            </li>
-            <li>
-              Crea tu usuario aquí en <strong>Crear cuenta</strong> (o en{' '}
-              <strong>Supabase → Authentication → Users</strong>).
-            </li>
-            <li>
-              En <strong>SQL Editor</strong>, asígnate el rol <code>superadmin</code> una sola vez:
-              <code className="mt-1 block rounded bg-slate-100 p-2 font-mono text-[11px] text-slate-900">
-                INSERT INTO public.perfiles_usuarios (email, rol) VALUES (&apos;tu-correo@ejemplo.com&apos;, &apos;superadmin&apos;) ON CONFLICT (email) DO UPDATE SET rol = &apos;superadmin&apos;;
-              </code>
-            </li>
-            <li>
-              Al iniciar sesión se abrirá la pestaña <strong>Permisos</strong>, donde podrás dar o quitar roles a los demás usuarios sin tocar SQL.
-            </li>
-          </ol>
-        )}
       </section>
     </div>
   );

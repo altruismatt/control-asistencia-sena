@@ -17,6 +17,10 @@ import GestionarFichaModal from './GestionarFichaModal.jsx';
 import StatsAndExportBar from './StatsAndExportBar.jsx';
 
 export default function AsistenciaView({
+  sedes = [],
+  selectedSedeId = 'ALL',
+  onSelectSede,
+  onUpdateFichaSede,
   fichas,
   selectedFicha,
   onSelectFicha,
@@ -25,6 +29,7 @@ export default function AsistenciaView({
   aprendices,
   attendanceMap,
   excusasMap = {},
+  porteriaMap = {},
   savingMap,
   loadingData,
   onMarkStatus,
@@ -57,6 +62,14 @@ export default function AsistenciaView({
     const fromStudent = aprendices.find((a) => a.programa_formativo)?.programa_formativo;
     return fromStudent || '';
   }, [activeFichaMeta, aprendices]);
+
+  const activeSedeName = useMemo(() => {
+    const targetId =
+      activeFichaMeta?.centro_id ||
+      (selectedSedeId && selectedSedeId !== 'ALL' ? Number(selectedSedeId) : null);
+    if (!targetId) return 'Sin sede';
+    return sedes.find((s) => Number(s.id) === Number(targetId))?.nombre || 'Sin sede';
+  }, [activeFichaMeta, selectedSedeId, sedes]);
 
   const stats = useMemo(() => {
     let asistieron = 0;
@@ -122,12 +135,14 @@ export default function AsistenciaView({
     if (!selectedFicha || aprendices.length === 0) return;
     try {
       const params = {
+        sedeNombre: activeSedeName,
         numeroFicha: selectedFicha,
         programaFormativo: activePrograma || 'Sin definir',
         fecha: selectedDate,
         aprendices,
         attendanceMap,
         excusasMap,
+        porteriaMap,
       };
       let fileName = '';
       if (format === 'xlsx') {
@@ -153,11 +168,38 @@ export default function AsistenciaView({
 
   return (
     <div className="space-y-3.5">
-      {/* Filtros superiores: Ficha, Fecha y Programa Formativo */}
+      {/* Filtros superiores: Sede, Ficha y Fecha */}
       <section className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
         <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+          {/* Selector Sede */}
+          <div className="md:col-span-3">
+            <label
+              htmlFor="filter-sede"
+              className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
+            >
+              Sede
+            </label>
+            <select
+              id="filter-sede"
+              value={selectedSedeId}
+              onChange={(e) => {
+                onSelectSede?.(e.target.value);
+                setStatusFilter('Todos');
+                setEditingPrograma(false);
+              }}
+              className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+            >
+              <option value="ALL">Todas las sedes</option>
+              {sedes.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Selector Ficha */}
-          <div className="md:col-span-6">
+          <div className="md:col-span-5">
             <label
               htmlFor="filter-ficha"
               className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
@@ -176,7 +218,7 @@ export default function AsistenciaView({
               className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20 disabled:bg-slate-100 disabled:text-slate-400"
             >
               <option value="">
-                {fichas.length === 0 ? 'Sin fichas cargadas' : 'Selecciona Ficha...'}
+                {fichas.length === 0 ? 'Sin fichas en esta sede' : 'Selecciona Ficha...'}
               </option>
               {fichas.map((f) => (
                 <option key={f.numero_ficha} value={f.numero_ficha}>
@@ -188,7 +230,7 @@ export default function AsistenciaView({
           </div>
 
           {/* Selector Fecha + Actualizar */}
-          <div className="md:col-span-6">
+          <div className="md:col-span-4">
             <div className="mb-1 flex items-center justify-between">
               <label
                 htmlFor="filter-fecha"
@@ -231,9 +273,27 @@ export default function AsistenciaView({
           </div>
         </div>
 
-        {/* Programa Formativo y Edición de Ficha */}
+        {/* Programa Formativo, Sede de la Ficha y Edición */}
         {selectedFicha && (
           <div className="mt-3 border-t border-slate-100 pt-3">
+            {sedes.length > 0 && onUpdateFichaSede && (
+              <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-slate-500">Sede de esta ficha:</span>
+                <select
+                  aria-label="Asignar sede a esta ficha"
+                  value={activeFichaMeta?.centro_id ? String(activeFichaMeta.centro_id) : ''}
+                  onChange={(e) => onUpdateFichaSede(e.target.value || null)}
+                  className="min-h-[32px] rounded-md border border-slate-300 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-emerald-700"
+                >
+                  <option value="">Sin sede asignada</option>
+                  {sedes.map((s) => (
+                    <option key={s.id} value={String(s.id)}>
+                      {s.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {editingPrograma ? (
               <form onSubmit={handleSavePrograma} className="flex flex-col gap-2 sm:flex-row">
                 <input
@@ -437,6 +497,7 @@ export default function AsistenciaView({
               aprendiz={aprendiz}
               attendance={attendanceMap[aprendiz.id]}
               excusa={excusasMap[aprendiz.id]}
+              porteria={porteriaMap[aprendiz.id]}
               savingStatus={savingMap[aprendiz.id]}
               onMarkStatus={onMarkStatus}
               onClearStatus={onClearStatus}

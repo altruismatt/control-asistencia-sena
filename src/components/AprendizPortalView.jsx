@@ -3,9 +3,11 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  DoorOpen,
   FileText,
   FileUp,
   Loader2,
+  LogOut,
   Paperclip,
   Search,
   Send,
@@ -16,7 +18,9 @@ import {
 } from 'lucide-react';
 import {
   consultarAsistenciaAprendiz,
+  consultarPermisosSalidaAprendiz,
   registrarExcusaAprendiz,
+  registrarPermisoSalidaAprendiz,
   validateExcusaFile,
 } from '../services/attendanceService.js';
 import {
@@ -91,6 +95,14 @@ export default function AprendizPortalView({
   const [submittingExcusa, setSubmittingExcusa] = useState(false);
   const excusaFileInputRef = useRef(null);
 
+  const [permisosSalida, setPermisosSalida] = useState([]);
+  const [salidaFecha, setSalidaFecha] = useState(() => getTodayLocalISO());
+  const [salidaHora, setSalidaHora] = useState('');
+  const [salidaMotivo, setSalidaMotivo] = useState('');
+  const [salidaFile, setSalidaFile] = useState(null);
+  const [submittingSalida, setSubmittingSalida] = useState(false);
+  const salidaFileInputRef = useRef(null);
+
   const todayISO = getTodayLocalISO();
 
   const runLookup = useCallback(
@@ -116,8 +128,12 @@ export default function AprendizPortalView({
 
       setLoading(true);
       try {
-        const data = await consultarAsistenciaAprendiz(cleanDoc, dateToSearch);
+        const [data, salidasList] = await Promise.all([
+          consultarAsistenciaAprendiz(cleanDoc, dateToSearch),
+          consultarPermisosSalidaAprendiz(cleanDoc, 10),
+        ]);
         setResult(data);
+        setPermisosSalida(salidasList);
         setLastSearchedDoc(cleanDoc);
       } catch (err) {
         notify({
@@ -145,6 +161,57 @@ export default function AprendizPortalView({
     e.preventDefault();
     setExcusaFecha(fecha);
     await runLookup(documento, fecha);
+  };
+
+  const handleSelectSalidaFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      validateExcusaFile(file);
+      setSalidaFile(file);
+    } catch (err) {
+      setSalidaFile(null);
+      if (salidaFileInputRef.current) salidaFileInputRef.current.value = '';
+      notify({
+        type: 'warning',
+        title: 'Archivo no válido',
+        message: err.message,
+      });
+    }
+  };
+
+  const handleSubmitSalida = async (e) => {
+    e.preventDefault();
+    if (!lastSearchedDoc) return;
+    setSubmittingSalida(true);
+    try {
+      const res = await registrarPermisoSalidaAprendiz({
+        documento: lastSearchedDoc,
+        fecha: salidaFecha || todayISO,
+        horaSalida: salidaHora,
+        motivo: salidaMotivo,
+        file: salidaFile,
+      });
+      setSalidaMotivo('');
+      setSalidaHora('');
+      setSalidaFile(null);
+      if (salidaFileInputRef.current) salidaFileInputRef.current.value = '';
+      notify({
+        type: 'success',
+        title: 'Permiso de salida enviado',
+        message: res?.mensaje || 'Tu solicitud quedó registrada para aprobación.',
+      });
+      const updated = await consultarPermisosSalidaAprendiz(lastSearchedDoc, 10);
+      setPermisosSalida(updated);
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'No se pudo enviar el permiso',
+        message: err.message,
+      });
+    } finally {
+      setSubmittingSalida(false);
+    }
   };
 
   const handleSelectExcusaFile = (e) => {
@@ -606,6 +673,174 @@ export default function AprendizPortalView({
                           {exc.observacion_admin}
                         </div>
                       )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Módulo de Permisos de Salida del Aprendiz */}
+      {result && result.encontrado && (
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700">
+              <LogOut className="h-4 w-4" strokeWidth={1.75} />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-950 sm:text-base">
+                Solicitar / Subir Permiso de Salida
+              </h3>
+              <p className="text-xs text-slate-500">
+                Registra tu solicitud de salida con motivo y soporte opcional (foto o PDF). Una vez
+                aprobado, en Portería podrán verificarlo con tu documento.
+              </p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleSubmitSalida}
+            className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4"
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="aprendiz-salida-fecha"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  Fecha de salida
+                </label>
+                <input
+                  id="aprendiz-salida-fecha"
+                  type="date"
+                  required
+                  value={salidaFecha}
+                  onChange={(e) => setSalidaFecha(e.target.value || todayISO)}
+                  className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-700"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="aprendiz-salida-hora"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  Hora aproximada de salida (opcional)
+                </label>
+                <input
+                  id="aprendiz-salida-hora"
+                  type="time"
+                  value={salidaHora}
+                  onChange={(e) => setSalidaHora(e.target.value)}
+                  className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-700"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="aprendiz-salida-motivo"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Motivo del permiso de salida
+              </label>
+              <textarea
+                id="aprendiz-salida-motivo"
+                rows={2}
+                required
+                value={salidaMotivo}
+                onChange={(e) => setSalidaMotivo(e.target.value)}
+                placeholder="Ej. Cita médica, calamidad doméstica o diligencia autorizada..."
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-700"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Adjuntar soporte o formato de permiso (PDF o imagen, máx. 5 MB - opcional)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={salidaFileInputRef}
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  onChange={handleSelectSalidaFile}
+                  className="text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-800"
+                />
+                {salidaFile && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-xs font-medium text-emerald-800">
+                    <Paperclip className="h-3.5 w-3.5" />
+                    {salidaFile.name} ({formatBytes(salidaFile.size)})
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submittingSalida || salidaMotivo.trim().length < 5}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-indigo-700 px-4 text-sm font-semibold text-white transition hover:bg-indigo-800 disabled:opacity-50"
+            >
+              {submittingSalida ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Enviando permiso...
+                </>
+              ) : (
+                <>
+                  <Send className="h-4 w-4" strokeWidth={1.75} />
+                  Enviar permiso de salida
+                </>
+              )}
+            </button>
+          </form>
+
+          <div>
+            <h4 className="mb-2 text-xs font-semibold tracking-wider text-slate-500 uppercase">
+              Mis permisos de salida ({permisosSalida.length})
+            </h4>
+            {permisosSalida.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-xs text-slate-500">
+                Aún no tienes permisos de salida registrados.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {permisosSalida.map((ps) => {
+                  const statusBox =
+                    ps.estado === 'Aprobado'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                      : ps.estado === 'Denegado'
+                        ? 'border-rose-200 bg-rose-50 text-rose-900'
+                        : 'border-amber-200 bg-amber-50 text-amber-900';
+                  return (
+                    <article
+                      key={ps.id}
+                      className="rounded-xl border border-slate-200 bg-white p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 sm:text-sm">
+                          {formatDateDisplay(ps.fecha)}
+                          {ps.hora_salida_autorizada
+                            ? ` · ${formatTimeDisplay(ps.hora_salida_autorizada)}`
+                            : ''}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${statusBox}`}
+                          >
+                            {ps.estado}
+                          </span>
+                          {ps.hora_salida_real && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-900">
+                              <DoorOpen className="h-3 w-3" />
+                              Salió {formatTimeDisplay(ps.hora_salida_real)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-700 sm:text-sm">{ps.motivo}</p>
                     </article>
                   );
                 })}
